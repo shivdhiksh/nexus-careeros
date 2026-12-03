@@ -1,4 +1,4 @@
-import { Suspense, lazy, useCallback, useEffect, useMemo, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   calculateReadiness,
   normalizeAndValidateRoadmapGraph,
@@ -15,7 +15,7 @@ import {
   type StudentProfile,
   type StudentProfileInput,
 } from '@nexus/shared';
-import { AlertCircle, Loader2 } from 'lucide-react';
+import { AlertCircle, Loader2, RefreshCw } from 'lucide-react';
 import { AppShell, type ActiveTabId } from './components/layout/AppShell';
 import { ErrorBoundary } from './components/layout/ErrorBoundary';
 import { CommandCenter } from './components/command/CommandCenter';
@@ -38,6 +38,7 @@ import {
   saveGitHubAnalysis,
   saveProjects,
   saveStudentProfile,
+  type WorkspaceSlice,
 } from './lib/storage';
 
 const ProfileIntake = lazy(() =>
@@ -97,6 +98,28 @@ export function App() {
   const [isBusy, setIsBusy] = useState(false);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
   const [statusNotice, setStatusNotice] = useState<string | null>(null);
+  const [blockedSlices, setBlockedSlices] = useState<WorkspaceSlice[]>([]);
+
+  const roadmapRef = useRef<AdaptiveRoadmap | null>(null);
+  roadmapRef.current = roadmap;
+
+  const hydrateWorkspace = useCallback(async (identity: SessionIdentity) => {
+    const result = await loadUserWorkspace(identity.uid, identity.mode);
+    setProfile(result.state.profile);
+    setRoadmap(result.state.roadmap);
+    setProjects(result.state.projects);
+    setAgentAdvice(result.state.agentAdvice);
+    setGithubAnalysis(result.state.githubAnalysis);
+
+    const blocked = Array.from(new Set([...result.failedSlices, ...result.corruptedSlices]));
+    setBlockedSlices(blocked);
+    if (blocked.length > 0) {
+      setErrorBanner(
+        `Cloud sync could not safely read (${blocked.join(', ')}). Destructive writes to those sections are paused to protect existing cloud progress.`,
+      );
+    }
+    return result;
+  }, []);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -112,13 +135,25 @@ export function App() {
         setSession(identity);
         setHealth(sysHealth);
 
-        const workspace = await loadUserWorkspace(identity.uid, identity.mode);
+        const result = await loadUserWorkspace(identity.uid, identity.mode);
         if (isCancelled()) return;
-        setProfile(workspace.profile);
-        setRoadmap(workspace.roadmap);
-        setProjects(workspace.projects);
-        setAgentAdvice(workspace.agentAdvice);
-        setGithubAnalysis(workspace.githubAnalysis);
+        setProfile(result.state.profile);
+        setRoadmap(result.state.roadmap);
+        setProjects(result.state.projects);
+        setAgentAdvice(result.state.agentAdvice);
+        setGithubAnalysis(result.state.githubAnalysis);
+
+        const blocked = Array.from(new Set([...result.failedSlices, ...result.corruptedSlices]));
+        setBlockedSlices(blocked);
+        if (blocked.length > 0) {
+          setErrorBanner(
+            `Cloud sync could not safely read (${blocked.join(', ')}). Destructive writes to those sections are paused to protect existing cloud progress.`,
+          );
+        } else if (identity.mode === 'local-session') {
+          setStatusNotice(
+            'Running in offline local-session demo mode (Firebase config absent). Profile data persists locally; server AI endpoints require Firebase authentication.',
+          );
+        }
       } catch (err) {
         if (!isCancelled()) {
           setErrorBanner(
@@ -135,22 +170,41 @@ export function App() {
     };
   }, []);
 
+  const assertSliceWritable = useCallback(
+    (slice: WorkspaceSlice) => {
+      if (blockedSlices.includes(slice)) {
+        throw new Error(
+          `Cannot save ${slice} while cloud sync is degraded. Retry Cloud Sync first to prevent overwriting existing data.`,
+        );
+      }
+    },
+    [blockedSlices],
+  );
+
   const persistProfile = useCallback(
     async (next: StudentProfile) => {
       if (!session) return;
-      setProfile(next);
+      assertSliceWritable('profile');
       await saveStudentProfile(session.uid, session.mode, next);
+      setProfile(next);
     },
-    [session],
+    [session, assertSliceWritable],
   );
 
   const persistRoadmap = useCallback(
-    async (next: AdaptiveRoadmap) => {
+    async (next: AdaptiveRoadmap, expectedUpdatedAt?: string) => {
       if (!session) return;
-      setRoadmap(next);
-      await saveActiveRoadmap(session.uid, session.mode, next);
+      assertSliceWritable('roadmap');
+      const saved = await saveActiveRoadmap(
+        session.uid,
+        session.mode,
+        next,
+        expectedUpdatedAt,
+      );
+      setRoadmap(saved);
+      return saved;
     },
-    [session],
+    [session, assertSliceWritable],
   );
 
   const handleSaveProfileOnly = async (input: StudentProfileInput) => {
@@ -254,9 +308,10 @@ export function App() {
   };
 
   const handleToggleMissionStep = async (nodeId: string, stepId: string) => {
-    if (!roadmap) return;
+    const current = roadmapRef.current;
+    if (!current) return;
     try {
-      const updatedNodes = roadmap.nodes.map((node) => {
+      const updatedNodes = current.nodes.map((node) => {
         if (node.id !== nodeId || node.status === 'locked') return node;
         const steps = node.dailyMissionSteps.map((s) =>
           s.id === stepId ? { ...s, done: !s.done } : s,
@@ -269,56 +324,65 @@ export function App() {
             ? 'in_progress'
             : 'available';
 
+        const { completedAt: existingCompletedAt, ...baseNode } = node;
         return {
-          ...node,
+          ...baseNode,
           dailyMissionSteps: steps,
           status: nextStatus,
           ...(nextStatus === 'completed'
-            ? { completedAt: node.completedAt ?? new Date().toISOString() }
-            : { completedAt: undefined }),
+            ? { completedAt: existingCompletedAt ?? new Date().toISOString() }
+            : {}),
         };
       });
 
       const normalized = normalizeAndValidateRoadmapGraph(
         updatedNodes,
-        roadmap.weeklyHoursBudget,
+        current.weeklyHoursBudget,
       );
-      await persistRoadmap({
-        ...roadmap,
-        nodes: normalized.nodes,
-        updatedAt: new Date().toISOString(),
-      });
+      await persistRoadmap(
+        {
+          ...current,
+          nodes: normalized.nodes,
+          updatedAt: new Date().toISOString(),
+        },
+        current.updatedAt,
+      );
     } catch (err) {
       setErrorBanner(err instanceof Error ? err.message : 'Failed to update mission progress.');
     }
   };
 
   const handleUpdateNodeStatus = async (nodeId: string, status: RoadmapNodeStatus) => {
-    if (!roadmap) return;
+    const current = roadmapRef.current;
+    if (!current) return;
     try {
-      const updatedNodes = roadmap.nodes.map((node) => {
+      const updatedNodes = current.nodes.map((node) => {
         if (node.id !== nodeId || node.status === 'locked') return node;
+        const { completedAt: _removed, ...baseNode } = node;
         return {
-          ...node,
+          ...baseNode,
           status,
           ...(status === 'completed'
             ? {
                 completedAt: new Date().toISOString(),
                 dailyMissionSteps: node.dailyMissionSteps.map((s) => ({ ...s, done: true })),
               }
-            : { completedAt: undefined }),
+            : {}),
         };
       });
 
       const normalized = normalizeAndValidateRoadmapGraph(
         updatedNodes,
-        roadmap.weeklyHoursBudget,
+        current.weeklyHoursBudget,
       );
-      await persistRoadmap({
-        ...roadmap,
-        nodes: normalized.nodes,
-        updatedAt: new Date().toISOString(),
-      });
+      await persistRoadmap(
+        {
+          ...current,
+          nodes: normalized.nodes,
+          updatedAt: new Date().toISOString(),
+        },
+        current.updatedAt,
+      );
     } catch (err) {
       setErrorBanner(err instanceof Error ? err.message : 'Failed to update milestone status.');
     }
@@ -370,8 +434,12 @@ export function App() {
     setIsBusy(true);
     setErrorBanner(null);
     try {
+      const baseInput = toProfileInput(profile);
+      if (!scenario.targetCompletionDate) {
+        delete baseInput.targetCompletionDate;
+      }
       const simInput: StudentProfileInput = {
-        ...toProfileInput(profile),
+        ...baseInput,
         weeklyHoursAvailable: scenario.weeklyHoursAvailable,
         targetCareer: scenario.targetCareer,
         currentSkills: scenario.currentSkills,
@@ -390,9 +458,15 @@ export function App() {
         },
         session.getIdToken,
       );
+      const nextSimulatedRoadmap: AdaptiveRoadmap = { ...res.roadmap };
+      if (!scenario.targetCompletionDate) {
+        delete nextSimulatedRoadmap.targetCompletionDate;
+      } else {
+        nextSimulatedRoadmap.targetCompletionDate = scenario.targetCompletionDate;
+      }
       setLastMetrics(res.metrics);
       setSimScenario(scenario);
-      setSimulatedRoadmap(res.roadmap);
+      setSimulatedRoadmap(nextSimulatedRoadmap);
       setSimVerificationNotes(res.verificationNotes);
     } catch (err) {
       setErrorBanner(err instanceof Error ? err.message : 'Digital Twin simulation failed.');
@@ -406,18 +480,32 @@ export function App() {
     setErrorBanner(null);
     try {
       const careerChanged = profile.targetCareer !== simScenario.targetCareer;
-      await persistProfile({
+      const nextProfile: StudentProfile = {
         ...profile,
         weeklyHoursAvailable: simScenario.weeklyHoursAvailable,
         targetCareer: simScenario.targetCareer,
         requiredSkillsForTarget: careerChanged ? [] : profile.requiredSkillsForTarget,
         constraints: simScenario.constraints,
-        ...(simScenario.targetCompletionDate
-          ? { targetCompletionDate: simScenario.targetCompletionDate }
-          : {}),
         updatedAt: new Date().toISOString(),
-      });
-      await persistRoadmap(simulatedRoadmap);
+      };
+      if (simScenario.targetCompletionDate) {
+        nextProfile.targetCompletionDate = simScenario.targetCompletionDate;
+      } else {
+        delete nextProfile.targetCompletionDate;
+      }
+
+      const nextRoadmap: AdaptiveRoadmap = {
+        ...simulatedRoadmap,
+        updatedAt: new Date().toISOString(),
+      };
+      if (simScenario.targetCompletionDate) {
+        nextRoadmap.targetCompletionDate = simScenario.targetCompletionDate;
+      } else {
+        delete nextRoadmap.targetCompletionDate;
+      }
+
+      await persistRoadmap(nextRoadmap, roadmap?.updatedAt);
+      await persistProfile(nextProfile);
       setSimulatedRoadmap(null);
       setSimScenario(null);
       setSimVerificationNotes(undefined);
@@ -432,6 +520,7 @@ export function App() {
     setIsBusy(true);
     setErrorBanner(null);
     try {
+      assertSliceWritable('projects');
       const readiness = calculateReadiness({ profile, roadmap, projects });
       const res = await recommendProjects(
         {
@@ -441,8 +530,8 @@ export function App() {
         session.getIdToken,
       );
       setLastMetrics(res.metrics);
-      setProjects(res.projects);
       await saveProjects(session.uid, session.mode, res.projects);
+      setProjects(res.projects);
       setStatusNotice('Project blueprints updated for your skill gaps.');
     } catch (err) {
       setErrorBanner(err instanceof Error ? err.message : 'Failed to recommend projects.');
@@ -454,6 +543,7 @@ export function App() {
   const handleToggleProjectMilestone = async (projectId: string, milestoneId: string) => {
     if (!session) return;
     try {
+      assertSliceWritable('projects');
       const nextProjects = projects.map((proj) => {
         if (proj.id !== projectId) return proj;
         return {
@@ -463,8 +553,8 @@ export function App() {
           ),
         };
       });
-      setProjects(nextProjects);
       await saveProjects(session.uid, session.mode, nextProjects);
+      setProjects(nextProjects);
     } catch (err) {
       setErrorBanner(err instanceof Error ? err.message : 'Failed to save project milestone.');
     }
@@ -475,6 +565,7 @@ export function App() {
     setIsBusy(true);
     setErrorBanner(null);
     try {
+      assertSliceWritable('github');
       const readiness = calculateReadiness({ profile, roadmap, projects });
       const res = await analyzeGitHubPortfolio(
         {
@@ -484,8 +575,8 @@ export function App() {
         },
         session.getIdToken,
       );
-      setGithubAnalysis(res);
       await saveGitHubAnalysis(session.uid, session.mode, res);
+      setGithubAnalysis(res);
       setStatusNotice(`Inspected public GitHub repositories for @${res.username}.`);
     } catch (err) {
       setErrorBanner(err instanceof Error ? err.message : 'GitHub analysis failed.');
@@ -499,6 +590,7 @@ export function App() {
     setIsBusy(true);
     setErrorBanner(null);
     try {
+      assertSliceWritable('agent');
       const res = await adviseStudentAgent(
         {
           profile: toProfileInput(profile),
@@ -509,8 +601,8 @@ export function App() {
         session.getIdToken,
       );
       if (res.session.metrics) setLastMetrics(res.session.metrics);
-      setAgentAdvice(res.session);
       await saveAgentAdvice(session.uid, session.mode, res.session);
+      setAgentAdvice(res.session);
     } catch (err) {
       setErrorBanner(err instanceof Error ? err.message : 'Career agent request failed.');
     } finally {
@@ -533,8 +625,6 @@ export function App() {
           c.id === changeId ? { ...c, status: decision } : c,
         ),
       };
-      setAgentAdvice(updatedAdvice);
-      await saveAgentAdvice(session.uid, session.mode, updatedAdvice);
 
       if (decision === 'accepted' && targetChange) {
         let nextNodes: RoadmapNode[] = [...roadmap.nodes];
@@ -542,8 +632,9 @@ export function App() {
         const removedTitles: string[] = [];
 
         if (targetChange.action === 'add_node' && targetChange.proposedNode?.title) {
-          const baseId = targetChange.proposedNode.id ?? `agent-node-${String(Date.now())}`;
-          const uniqueId = existingIds.has(baseId) ? `${baseId}-${String(Date.now())}` : baseId;
+          const deterministicSuffix = changeId.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 20);
+          const baseId = targetChange.proposedNode.id ?? `agent-node-${deterministicSuffix}`;
+          const uniqueId = existingIds.has(baseId) ? `${baseId}-${deterministicSuffix}` : baseId;
           const added: RoadmapNode = {
             id: uniqueId,
             title: targetChange.proposedNode.title,
@@ -592,30 +683,40 @@ export function App() {
           nextNodes,
           roadmap.weeklyHoursBudget,
         );
-        await persistRoadmap({
-          ...roadmap,
-          nodes: normalized.nodes,
-          adaptationHistory: [
-            {
-              id: `adapt-${String(Date.now())}`,
-              timestamp: new Date().toISOString(),
-              trigger: 'agent_patch' as const,
-              explanation: `Student accepted AI Agent proposal: ${targetChange.rationale}`,
-              preservedCompletedCount: normalized.nodes.filter((n) => n.status === 'completed')
-                .length,
-              addedNodeTitles:
-                targetChange.action === 'add_node' && targetChange.proposedNode?.title
-                  ? [targetChange.proposedNode.title]
-                  : [],
-              modifiedNodeTitles: targetChange.targetNodeId ? [targetChange.targetNodeId] : [],
-              removedNodeTitles: removedTitles,
-            },
-            ...roadmap.adaptationHistory,
-          ].slice(0, 30),
-          updatedAt: new Date().toISOString(),
-        });
+        await persistRoadmap(
+          {
+            ...roadmap,
+            nodes: normalized.nodes,
+            adaptationHistory: [
+              {
+                id: `adapt-${String(Date.now())}`,
+                timestamp: new Date().toISOString(),
+                trigger: 'agent_patch' as const,
+                explanation: `Student accepted AI Agent proposal: ${targetChange.rationale}`,
+                preservedCompletedCount: normalized.nodes.filter((n) => n.status === 'completed')
+                  .length,
+                addedNodeTitles:
+                  targetChange.action === 'add_node' && targetChange.proposedNode?.title
+                    ? [targetChange.proposedNode.title]
+                    : [],
+                modifiedNodeTitles: targetChange.targetNodeId ? [targetChange.targetNodeId] : [],
+                removedNodeTitles: removedTitles,
+              },
+              ...roadmap.adaptationHistory,
+            ].slice(0, 30),
+            updatedAt: new Date().toISOString(),
+          },
+          roadmap.updatedAt,
+        );
+
+        assertSliceWritable('agent');
+        await saveAgentAdvice(session.uid, session.mode, updatedAdvice);
+        setAgentAdvice(updatedAdvice);
         setStatusNotice('Accepted AI Agent patch and updated your roadmap.');
       } else if (decision === 'rejected') {
+        assertSliceWritable('agent');
+        await saveAgentAdvice(session.uid, session.mode, updatedAdvice);
+        setAgentAdvice(updatedAdvice);
         setStatusNotice('Rejected proposed roadmap patch.');
       }
     } catch (err) {
@@ -699,6 +800,40 @@ export function App() {
       lastMetrics={lastMetrics}
       hasProfile={Boolean(profile)}
     >
+      {blockedSlices.length > 0 && (
+        <div
+          role="alert"
+          className="mb-5 p-3.5 rounded-lg border border-amber-500/70 bg-amber-950/30 text-xs sm:text-sm text-amber-100 flex flex-wrap items-center justify-between gap-3"
+        >
+          <span>
+            Cloud read error protected sections: <strong>{blockedSlices.join(', ')}</strong>.
+            Retry sync before saving new changes.
+          </span>
+          <button
+            type="button"
+            disabled={isBusy}
+            onClick={() => {
+              setIsBusy(true);
+              void hydrateWorkspace(session)
+                .then((res) => {
+                  if (res.failedSlices.length === 0 && res.corruptedSlices.length === 0) {
+                    setErrorBanner(null);
+                    setStatusNotice('Cloud workspace synchronized cleanly.');
+                  }
+                })
+                .catch((err: unknown) => {
+                  setErrorBanner(err instanceof Error ? err.message : 'Retry sync failed.');
+                })
+                .finally(() => setIsBusy(false));
+            }}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-amber-600 hover:bg-amber-500 text-white text-xs font-medium"
+          >
+            <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+            Retry Cloud Sync
+          </button>
+        </div>
+      )}
+
       {errorBanner && (
         <div
           role="alert"
@@ -797,6 +932,7 @@ export function App() {
               roadmap={roadmap}
               projects={projects}
               simulatedRoadmap={simulatedRoadmap}
+              simulatedScenario={simScenario}
               simulatedVerificationNotes={simVerificationNotes}
               isBusy={isBusy}
               onSimulate={handleSimulateTwin}

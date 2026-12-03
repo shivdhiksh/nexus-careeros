@@ -97,28 +97,32 @@ export async function initializeAnonymousSession(): Promise<SessionIdentity> {
   const { auth } = clients;
   const { onAuthStateChanged, signInAnonymously } = await import('firebase/auth');
 
-  const user = await new Promise<User>((resolve, reject) => {
-    const unsub = onAuthStateChanged(
-      auth,
-      (currentUser) => {
-        if (currentUser) {
-          unsub();
-          resolve(currentUser);
-        }
-      },
-      (err) => {
-        unsub();
-        reject(err);
-      },
-    );
+  if (typeof auth.authStateReady === 'function') {
+    await auth.authStateReady();
+  }
 
-    if (!auth.currentUser) {
+  const user =
+    auth.currentUser ??
+    (await new Promise<User>((resolve, reject) => {
+      const unsub = onAuthStateChanged(
+        auth,
+        (currentUser) => {
+          if (currentUser) {
+            unsub();
+            resolve(currentUser);
+          }
+        },
+        (err) => {
+          unsub();
+          reject(err);
+        },
+      );
+
       signInAnonymously(auth).catch((err: unknown) => {
         unsub();
         reject(err instanceof Error ? err : new Error('Anonymous sign-in failed'));
       });
-    }
-  });
+    }));
 
   return {
     uid: user.uid,

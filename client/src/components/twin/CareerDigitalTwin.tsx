@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { ArrowRight, Check, Layers, RefreshCw, ShieldAlert } from 'lucide-react';
 import {
   calculateReadiness,
@@ -13,6 +13,7 @@ interface CareerDigitalTwinProps {
   roadmap: AdaptiveRoadmap | null;
   projects: ProjectBlueprint[];
   simulatedRoadmap: AdaptiveRoadmap | null;
+  simulatedScenario: DigitalTwinScenarioInput | null;
   simulatedVerificationNotes?: string;
   isBusy: boolean;
   onSimulate: (scenario: DigitalTwinScenarioInput, useNemotron: boolean) => Promise<void>;
@@ -25,6 +26,7 @@ export function CareerDigitalTwin({
   roadmap,
   projects,
   simulatedRoadmap,
+  simulatedScenario,
   simulatedVerificationNotes,
   isBusy,
   onSimulate,
@@ -37,6 +39,18 @@ export function CareerDigitalTwin({
   const [constraintsText, setConstraintsText] = useState(profile.constraints.join(', '));
   const [useNemotron, setUseNemotron] = useState(false);
   const [twinError, setTwinError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setWeeklyHours(profile.weeklyHoursAvailable);
+    setTargetCareer(profile.targetCareer);
+    setTargetDate(profile.targetCompletionDate ?? '');
+    setConstraintsText(profile.constraints.join(', '));
+  }, [
+    profile.weeklyHoursAvailable,
+    profile.targetCareer,
+    profile.targetCompletionDate,
+    profile.constraints,
+  ]);
 
   if (!roadmap) {
     return (
@@ -53,29 +67,52 @@ export function CareerDigitalTwin({
     );
   }
 
+  const parsedConstraints = constraintsText
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean)
+    .slice(0, 12);
+
   const baselineReadiness = calculateReadiness({ profile, roadmap, projects });
 
-  const careerChanged = targetCareer.trim() !== profile.targetCareer;
-  const simulatedProfile = {
-    ...profile,
-    weeklyHoursAvailable: weeklyHours,
-    targetCareer: targetCareer.trim() || profile.targetCareer,
-    requiredSkillsForTarget: careerChanged ? [] : profile.requiredSkillsForTarget,
-    constraints: constraintsText
-      .split(',')
-      .map((s) => s.trim())
-      .filter(Boolean)
-      .slice(0, 12),
-    ...(targetDate ? { targetCompletionDate: targetDate } : {}),
-  };
-
-  const simulatedReadiness = simulatedRoadmap
-    ? calculateReadiness({
-        profile: simulatedProfile,
-        roadmap: simulatedRoadmap,
-        projects,
-      })
+  const activeSimScenario = simulatedScenario;
+  const careerChanged = activeSimScenario
+    ? activeSimScenario.targetCareer.trim() !== profile.targetCareer
+    : false;
+  const simulatedProfile = activeSimScenario
+    ? (() => {
+        const next: StudentProfile = {
+          ...profile,
+          weeklyHoursAvailable: activeSimScenario.weeklyHoursAvailable,
+          targetCareer: activeSimScenario.targetCareer.trim() || profile.targetCareer,
+          requiredSkillsForTarget: careerChanged ? [] : profile.requiredSkillsForTarget,
+          constraints: activeSimScenario.constraints,
+        };
+        if (activeSimScenario.targetCompletionDate) {
+          next.targetCompletionDate = activeSimScenario.targetCompletionDate;
+        } else {
+          delete next.targetCompletionDate;
+        }
+        return next;
+      })()
     : null;
+
+  const hasUncommittedEdits = Boolean(
+    simulatedScenario &&
+      (weeklyHours !== simulatedScenario.weeklyHoursAvailable ||
+        targetCareer.trim() !== simulatedScenario.targetCareer ||
+        targetDate !== (simulatedScenario.targetCompletionDate ?? '') ||
+        parsedConstraints.join('|') !== simulatedScenario.constraints.join('|')),
+  );
+
+  const simulatedReadiness =
+    simulatedRoadmap && simulatedProfile
+      ? calculateReadiness({
+          profile: simulatedProfile,
+          roadmap: simulatedRoadmap,
+          projects,
+        })
+      : null;
 
   const originalRemainingHours = roadmap.nodes
     .filter((n) => n.status !== 'completed')
@@ -87,8 +124,9 @@ export function CareerDigitalTwin({
         .filter((n) => n.status !== 'completed')
         .reduce((s, n) => s + n.estimatedHours, 0)
     : 0;
+  const simHoursBudget = simulatedScenario?.weeklyHoursAvailable ?? weeklyHours;
   const simWeeks = simulatedRoadmap
-    ? Math.ceil(simRemainingHours / Math.max(2, weeklyHours))
+    ? Math.ceil(simRemainingHours / Math.max(2, simHoursBudget))
     : 0;
 
   return (
@@ -245,7 +283,7 @@ export function CareerDigitalTwin({
               </button>
               <button
                 type="button"
-                disabled={isBusy}
+                disabled={isBusy || hasUncommittedEdits}
                 onClick={onCommitSimulation}
                 className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#9E1B32] hover:bg-[#B81D3A] disabled:opacity-50 text-white text-xs font-medium"
               >
@@ -254,6 +292,15 @@ export function CareerDigitalTwin({
               </button>
             </div>
           </div>
+
+          {hasUncommittedEdits && (
+            <div
+              role="status"
+              className="p-3 rounded-lg border border-amber-500/60 bg-amber-950/30 text-xs text-amber-200"
+            >
+              Simulation inputs changed after the last run. Re-run Digital Twin Simulation before committing so preview and committed roadmaps match.
+            </div>
+          )}
 
           {simulatedVerificationNotes && (
             <div className="p-3.5 rounded-lg bg-[#090A0D] border border-[#2A2F3D] text-xs text-[#EDF0F5]">
@@ -316,7 +363,7 @@ export function CareerDigitalTwin({
 
             <div className="p-4 rounded-lg bg-[#090A0D]/80 border border-[#9E1B32]/60">
               <h3 className="font-mono-tech text-xs uppercase tracking-wider text-[#FF99AA] mb-3">
-                Simulated Roadmap ({weeklyHours}h/wk)
+                Simulated Roadmap ({simHoursBudget}h/wk)
               </h3>
               <ul className="space-y-2 text-xs">
                 {simulatedRoadmap.nodes.map((n) => (
