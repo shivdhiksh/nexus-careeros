@@ -70,12 +70,23 @@ export const StudentSkillSchema = z.object({
 });
 export type StudentSkill = z.infer<typeof StudentSkillSchema>;
 
+export const AptitudeProfileSchema = z.object({
+  systemsThinking: z.number().int().min(1).max(5).default(3),
+  analyticalModeling: z.number().int().min(1).max(5).default(3),
+  productDesign: z.number().int().min(1).max(5).default(3),
+  infrastructureSecurity: z.number().int().min(1).max(5).default(3),
+  preferredWorkStyle: z.enum(['builder', 'researcher', 'architect', 'operator']).default('builder'),
+});
+export type AptitudeProfile = z.infer<typeof AptitudeProfileSchema>;
+
 export const CareerRecommendationSchema = z.object({
   role: z.string().trim().min(2).max(120),
   fitScore: z.number().min(0).max(100),
   rationale: z.string().trim().min(10).max(600),
   missingCoreSkills: z.array(z.string().trim().min(1).max(60)).max(12),
   timelineEstimateWeeks: z.number().int().min(1).max(104),
+  strengthsMatched: z.array(z.string().trim().min(1).max(80)).max(6).optional(),
+  alternativePathways: z.array(z.string().trim().min(2).max(120)).max(3).optional(),
 });
 export type CareerRecommendation = z.infer<typeof CareerRecommendationSchema>;
 
@@ -97,6 +108,7 @@ export const StudentProfileInputSchema = z.object({
     .trim()
     .regex(/^[a-zA-Z0-9-]{0,39}$/, 'Invalid GitHub username format')
     .optional(),
+  aptitudeProfile: AptitudeProfileSchema.optional(),
 });
 export type StudentProfileInput = z.infer<typeof StudentProfileInputSchema>;
 
@@ -195,6 +207,8 @@ export const ProjectBlueprintSchema = z.object({
     readmeChecklist: z.array(z.string().trim().min(1).max(160)).min(2).max(8),
     deploymentTarget: z.string().trim().min(2).max(120),
   }),
+  evidenceUrl: z.url().regex(/^https:\/\//i).max(300).optional(),
+  evidenceNote: z.string().trim().max(240).optional(),
 });
 export type ProjectBlueprint = z.infer<typeof ProjectBlueprintSchema>;
 
@@ -310,17 +324,299 @@ export const RecalculateRoadmapRequestSchema = z.object({
   existingRoadmap: AdaptiveRoadmapSchema,
   trigger: AdaptationTriggerSchema.default('availability_change'),
   changeReason: z.string().trim().min(2).max(240),
+  simulationMode: z
+    .enum(['availability', 'exams', 'career_switch', 'skill_boost', 'internship_prep', 'custom'])
+    .optional(),
   useVerificationAgent: z.boolean().default(false),
 });
 export type RecalculateRoadmapRequest = z.infer<typeof RecalculateRoadmapRequestSchema>;
+
+export const AgentCrossOsContextSchema = z.object({
+  projectsSummary: z
+    .object({
+      total: z.number().int().nonnegative(),
+      completedMilestones: z.number().int().nonnegative(),
+      githubUsername: z.string().max(39).optional(),
+      topLanguages: z.array(z.string().max(40)).max(6),
+    })
+    .optional(),
+  learningSummary: z
+    .object({
+      quizAttemptsCount: z.number().int().nonnegative(),
+      averageQuizScore: z.number().min(0).max(100),
+      weakSkills: z.array(z.string().max(60)).max(8),
+    })
+    .optional(),
+  opportunitiesSummary: z
+    .object({
+      savedCount: z.number().int().nonnegative(),
+      nearestDeadline: z.string().max(40).optional(),
+      titles: z.array(z.string().max(120)).max(5),
+    })
+    .optional(),
+  identitySummary: z
+    .object({
+      heuristicResumeScore: z.number().min(0).max(100).optional(),
+      topGap: z.string().max(140).optional(),
+      interviewFeedbackCount: z.number().int().nonnegative(),
+    })
+    .optional(),
+  applicationsSummary: z
+    .object({
+      total: z.number().int().nonnegative(),
+      interviewingCount: z.number().int().nonnegative(),
+      targetRoles: z.array(z.string().max(120)).max(5),
+    })
+    .optional(),
+});
+export type AgentCrossOsContext = z.infer<typeof AgentCrossOsContextSchema>;
 
 export const AgentAdviseRequestSchema = z.object({
   profile: StudentProfileInputSchema,
   roadmap: AdaptiveRoadmapSchema,
   studentQuestion: z.string().trim().max(400).optional(),
+  crossOsContext: AgentCrossOsContextSchema.optional(),
   useVerificationAgent: z.boolean().default(false),
 });
 export type AgentAdviseRequest = z.infer<typeof AgentAdviseRequestSchema>;
+
+// ============================================================================
+// 8. Block 3 (Learn & Upskill), Block 5 (Opportunity Radar),
+//    Block 6 (Professional Identity), Block 7 (Internship & Job Intelligence)
+// ============================================================================
+
+export const PracticeQuestionSchema = z.object({
+  id: z.string().min(1).max(60),
+  question: z.string().trim().min(10).max(400),
+  options: z.array(z.string().trim().min(1).max(200)).min(4).max(4),
+  correctIndex: z.number().int().min(0).max(3),
+  explanation: z.string().trim().min(10).max(400),
+});
+export type PracticeQuestion = z.infer<typeof PracticeQuestionSchema>;
+
+export const LearnPracticeRequestSchema = z.object({
+  skill: z.string().trim().min(2).max(80),
+  targetCareer: z.string().trim().min(2).max(120),
+  level: SkillLevelSchema.default('beginner'),
+});
+export type LearnPracticeRequest = z.infer<typeof LearnPracticeRequestSchema>;
+
+export const LearnPracticeResponseSchema = z.object({
+  skill: z.string().min(1).max(80),
+  questions: z.array(PracticeQuestionSchema).min(3).max(4),
+  revisionTip: z.string().trim().min(10).max(400),
+  metrics: AIMetricsSchema,
+});
+export type LearnPracticeResponse = z.infer<typeof LearnPracticeResponseSchema>;
+
+export const LearnResourcesRequestSchema = z.object({
+  skill: z.string().trim().min(2).max(80),
+  targetCareer: z.string().trim().min(2).max(120),
+});
+export type LearnResourcesRequest = z.infer<typeof LearnResourcesRequestSchema>;
+
+export const LearnResourcesResponseSchema = z.object({
+  skill: z.string().min(1).max(80),
+  guidanceSummary: z.string().trim().min(10).max(600),
+  sources: z.array(GroundingSourceSchema).max(8),
+  groundingAvailable: z.boolean(),
+  metrics: AIMetricsSchema,
+});
+export type LearnResourcesResponse = z.infer<typeof LearnResourcesResponseSchema>;
+
+export const QuizAttemptSchema = z.object({
+  id: z.string().min(1).max(80),
+  skill: z.string().min(1).max(80),
+  scorePct: z.number().min(0).max(100),
+  correctCount: z.number().int().nonnegative(),
+  totalQuestions: z.number().int().positive(),
+  revisionNote: z.string().max(400),
+  completedAt: z.string().min(1).max(60),
+});
+export type QuizAttempt = z.infer<typeof QuizAttemptSchema>;
+
+export const LearnStateSchema = z.object({
+  quizAttempts: z.array(QuizAttemptSchema).max(25),
+  weakSkills: z.array(z.string().max(80)).max(12),
+  updatedAt: z.string().min(1).max(60),
+});
+export type LearnState = z.infer<typeof LearnStateSchema>;
+
+export const OpportunityCategorySchema = z.enum([
+  'hackathon',
+  'scholarship',
+  'competition',
+  'developer_event',
+  'workshop_certification',
+  'open_source',
+]);
+export type OpportunityCategory = z.infer<typeof OpportunityCategorySchema>;
+
+export const OpportunityDiscoverRequestSchema = z.object({
+  category: OpportunityCategorySchema,
+  targetCareer: z.string().trim().min(2).max(120),
+  branch: EngineeringBranchSchema,
+});
+export type OpportunityDiscoverRequest = z.infer<typeof OpportunityDiscoverRequestSchema>;
+
+export const DiscoveredOpportunityLeadSchema = z.object({
+  title: z.string().trim().min(2).max(160),
+  url: z.url().regex(/^https?:\/\//i).max(500),
+  eligibilityNote: z.string().trim().min(5).max(280),
+  retrievedAt: z.string().min(1).max(60),
+});
+export type DiscoveredOpportunityLead = z.infer<typeof DiscoveredOpportunityLeadSchema>;
+
+export const OpportunityDiscoverResponseSchema = z.object({
+  category: OpportunityCategorySchema,
+  summary: z.string().trim().min(10).max(600),
+  leads: z.array(DiscoveredOpportunityLeadSchema).max(8),
+  groundingAvailable: z.boolean(),
+  retrievedAt: z.string().min(1).max(60),
+  metrics: AIMetricsSchema,
+});
+export type OpportunityDiscoverResponse = z.infer<typeof OpportunityDiscoverResponseSchema>;
+
+export const SavedOpportunitySchema = z.object({
+  id: z.string().min(1).max(80),
+  title: z.string().trim().min(2).max(160),
+  category: OpportunityCategorySchema,
+  url: z.url().regex(/^https?:\/\//i).max(500),
+  retrievedAt: z.string().min(1).max(60),
+  deadline: z.string().trim().max(40).optional(),
+  eligibility: z.string().trim().max(280),
+  status: z.enum(['saved', 'applied', 'completed']),
+  isGrounded: z.boolean(),
+});
+export type SavedOpportunity = z.infer<typeof SavedOpportunitySchema>;
+
+export const OpportunitiesStateSchema = z.object({
+  items: z.array(SavedOpportunitySchema).max(30),
+  updatedAt: z.string().min(1).max(60),
+});
+export type OpportunitiesState = z.infer<typeof OpportunitiesStateSchema>;
+
+export const ResumeAnalyzeRequestSchema = z.object({
+  resumeText: z.string().trim().min(60).max(8000),
+  targetCareer: z.string().trim().min(2).max(120),
+  currentSkills: z.array(z.string().max(60)).max(30),
+  missingSkills: z.array(z.string().max(60)).max(15),
+});
+export type ResumeAnalyzeRequest = z.infer<typeof ResumeAnalyzeRequestSchema>;
+
+export const ResumeAnalysisResultSchema = z.object({
+  heuristicCompatibilityScore: z.number().min(0).max(100),
+  heuristicDisclaimer: z.string().min(10).max(260),
+  strengths: z.array(z.string().max(240)).min(1).max(6),
+  skillAndExperienceGaps: z.array(z.string().max(240)).min(1).max(6),
+  roleSpecificImprovements: z.array(z.string().max(280)).min(2).max(6),
+  portfolioSuggestions: z.array(z.string().max(240)).min(1).max(5),
+  linkedinGuidance: z.object({
+    headlineSuggestion: z.string().max(220),
+    aboutSummaryChecklist: z.array(z.string().max(220)).min(2).max(5),
+  }),
+  analyzedAt: z.string().min(1).max(60),
+  metrics: AIMetricsSchema,
+});
+export type ResumeAnalysisResult = z.infer<typeof ResumeAnalysisResultSchema>;
+
+export const InterviewQuestionsRequestSchema = z.object({
+  targetCareer: z.string().trim().min(2).max(120),
+  missingSkills: z.array(z.string().max(60)).max(15),
+});
+export type InterviewQuestionsRequest = z.infer<typeof InterviewQuestionsRequestSchema>;
+
+export const InterviewQuestionSchema = z.object({
+  id: z.string().min(1).max(60),
+  type: z.enum(['technical', 'behavioral', 'system_design']),
+  question: z.string().trim().min(10).max(400),
+  focusSkill: z.string().trim().min(1).max(80),
+});
+export type InterviewQuestion = z.infer<typeof InterviewQuestionSchema>;
+
+export const InterviewEvaluateRequestSchema = z.object({
+  targetCareer: z.string().trim().min(2).max(120),
+  question: z.string().trim().min(10).max(400),
+  studentAnswer: z.string().trim().min(20).max(3000),
+});
+export type InterviewEvaluateRequest = z.infer<typeof InterviewEvaluateRequestSchema>;
+
+export const InterviewFeedbackSchema = z.object({
+  id: z.string().min(1).max(80),
+  question: z.string().max(400),
+  heuristicClarityScore: z.number().min(0).max(100),
+  strengths: z.array(z.string().max(240)).min(1).max(4),
+  improvements: z.array(z.string().max(240)).min(1).max(4),
+  modelOutline: z.string().max(500),
+  evaluatedAt: z.string().min(1).max(60),
+  metrics: AIMetricsSchema,
+});
+export type InterviewFeedback = z.infer<typeof InterviewFeedbackSchema>;
+
+export const IdentityStateSchema = z.object({
+  resumeAnalysis: ResumeAnalysisResultSchema.optional(),
+  interviewQuestions: z.array(InterviewQuestionSchema).max(6).default([]),
+  interviewFeedbacks: z.array(InterviewFeedbackSchema).max(10).default([]),
+  updatedAt: z.string().min(1).max(60),
+});
+export type IdentityState = z.infer<typeof IdentityStateSchema>;
+
+export const JobAnalyzeRequestSchema = z.object({
+  roleTitle: z.string().trim().min(2).max(140),
+  companyOrOrg: z.string().trim().min(1).max(140),
+  jobDescription: z.string().trim().min(50).max(8000),
+  postingUrl: z.url().regex(/^https?:\/\//i).max(500).optional(),
+  profile: StudentProfileInputSchema,
+});
+export type JobAnalyzeRequest = z.infer<typeof JobAnalyzeRequestSchema>;
+
+export const JobMatchAnalysisSchema = z.object({
+  roleTitle: z.string().max(140),
+  companyOrOrg: z.string().max(140),
+  heuristicMatchScore: z.number().min(0).max(100),
+  heuristicDisclaimer: z.string().max(260),
+  extractedRequiredSkills: z.array(z.string().max(80)).min(1).max(15),
+  matchedSkills: z.array(z.string().max(80)).max(15),
+  missingSkills: z.array(z.string().max(80)).max(15),
+  eligibilityAssessment: z.string().max(500),
+  preparationPlan: z.array(z.string().max(260)).min(2).max(6),
+  interviewPrepFocus: z.array(z.string().max(240)).min(2).max(5),
+  analyzedAt: z.string().min(1).max(60),
+  metrics: AIMetricsSchema,
+});
+export type JobMatchAnalysis = z.infer<typeof JobMatchAnalysisSchema>;
+
+export const ApplicationStatusSchema = z.enum([
+  'researching',
+  'preparing',
+  'applied',
+  'interviewing',
+  'offer',
+  'rejected',
+]);
+export type ApplicationStatus = z.infer<typeof ApplicationStatusSchema>;
+
+export const TrackedApplicationSchema = z.object({
+  id: z.string().min(1).max(80),
+  roleTitle: z.string().trim().min(2).max(140),
+  companyOrOrg: z.string().trim().min(1).max(140),
+  postingUrl: z.url().regex(/^https?:\/\//i).max(500).optional(),
+  status: ApplicationStatusSchema,
+  deadline: z.string().trim().max(40).optional(),
+  heuristicMatchScore: z.number().min(0).max(100).optional(),
+  missingSkills: z.array(z.string().max(80)).max(12).default([]),
+  prepPlan: z.array(z.string().max(260)).max(6).default([]),
+  notes: z.string().trim().max(400).default(''),
+  updatedAt: z.string().min(1).max(60),
+});
+export type TrackedApplication = z.infer<typeof TrackedApplicationSchema>;
+
+export const JobsStateSchema = z.object({
+  lastAnalysis: JobMatchAnalysisSchema.optional(),
+  applications: z.array(TrackedApplicationSchema).max(30).default([]),
+  updatedAt: z.string().min(1).max(60),
+});
+export type JobsState = z.infer<typeof JobsStateSchema>;
 
 export const RecommendProjectsRequestSchema = z.object({
   profile: StudentProfileInputSchema,

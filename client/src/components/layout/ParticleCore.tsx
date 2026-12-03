@@ -97,14 +97,14 @@ export function ParticleCore({
         ctx.fill();
       }
 
-      if (!reducedMotion && !document.hidden) {
-        pulsePhase += isProcessing ? 0.08 : 0.03;
+      if (isProcessing && !reducedMotion && !document.hidden) {
+        pulsePhase += 0.08;
         frameId = window.requestAnimationFrame(drawFrame);
       }
     };
 
     const handleVisibility = () => {
-      if (reducedMotion) return;
+      if (reducedMotion || !isProcessing) return;
       if (document.hidden && frameId) {
         window.cancelAnimationFrame(frameId);
         frameId = 0;

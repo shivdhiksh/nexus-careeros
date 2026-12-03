@@ -26,6 +26,10 @@ interface CommandCenterProps {
   roadmap: AdaptiveRoadmap | null;
   projects: ProjectBlueprint[];
   liveTrends: LiveCareerIntelligence | null;
+  learnAttemptsCount?: number;
+  savedOpportunitiesCount?: number;
+  resumeScore?: number;
+  applicationsCount?: number;
   isBusy: boolean;
   onNavigate: (tab: ActiveTabId) => void;
   onGenerateRoadmap: (horizonDays: 30 | 90) => Promise<void>;
@@ -38,6 +42,10 @@ export function CommandCenter({
   roadmap,
   projects,
   liveTrends,
+  learnAttemptsCount = 0,
+  savedOpportunitiesCount = 0,
+  resumeScore,
+  applicationsCount = 0,
   isBusy,
   onNavigate,
   onGenerateRoadmap,
@@ -371,6 +379,84 @@ export function CommandCenter({
             {profile.targetCareer} tooling and learning resources.
           </p>
         )}
+      </section>
+
+      {/* 8-Block Autonomous Career OS Matrix */}
+      <section
+        aria-labelledby="career-os-blocks-heading"
+        className="rounded-xl border border-[#2A2F3D] bg-[#12141A] p-5"
+      >
+        <h2 id="career-os-blocks-heading" className="font-display text-lg font-semibold text-[#EDF0F5] mb-3">
+          Connected 8-Block Career Intelligence System
+        </h2>
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+          {[
+            {
+              tab: 'profile' as const,
+              code: '01 · Discovery',
+              title: 'AI Career Discovery',
+              stat: `${String(profile.careerRecommendations.length)} role paths`,
+            },
+            {
+              tab: 'roadmap' as const,
+              code: '02 · Roadmap',
+              title: 'Adaptive Skill Tree & Twin',
+              stat: roadmap ? `${String(completedNodesCount)}/${String(roadmap.nodes.length)} nodes` : 'Not generated',
+            },
+            {
+              tab: 'learn' as const,
+              code: '03 · Learn',
+              title: 'Learn & Upskill',
+              stat: `${String(learnAttemptsCount)} diagnostic quizzes`,
+            },
+            {
+              tab: 'projects' as const,
+              code: '04 · Showcase',
+              title: 'Projects & GitHub',
+              stat: `${String(projects.length)} blueprints`,
+            },
+            {
+              tab: 'radar' as const,
+              code: '05 · Radar',
+              title: 'Opportunity Radar',
+              stat: `${String(savedOpportunitiesCount)} tracked`,
+            },
+            {
+              tab: 'identity' as const,
+              code: '06 · Identity',
+              title: 'Resume & Interview',
+              stat: resumeScore !== undefined ? `${String(resumeScore)}% est. fit` : 'Pending audit',
+            },
+            {
+              tab: 'jobs' as const,
+              code: '07 · Jobs',
+              title: 'Internships & Applications',
+              stat: `${String(applicationsCount)} applications`,
+            },
+            {
+              tab: 'agent' as const,
+              code: '08 · Agent',
+              title: 'Personal AI Career Agent',
+              stat: 'All 8 blocks linked',
+            },
+          ].map((block) => (
+            <button
+              key={block.tab}
+              type="button"
+              onClick={() => onNavigate(block.tab)}
+              className="text-left p-3.5 rounded-lg bg-[#090A0D]/75 border border-[#2A2F3D] hover:border-[#E04F67] transition-colors flex flex-col justify-between gap-1.5"
+            >
+              <span className="font-mono-tech text-[10px] uppercase tracking-wider text-[#FF99AA]">
+                {block.code}
+              </span>
+              <div className="font-semibold text-sm text-[#EDF0F5] flex items-center justify-between gap-1">
+                <span>{block.title}</span>
+                <ArrowRight className="h-3.5 w-3.5 text-[#E04F67] shrink-0" aria-hidden="true" />
+              </div>
+              <span className="text-[11px] text-[#A6B0C0]">{block.stat}</span>
+            </button>
+          ))}
+        </div>
       </section>
     </div>
   );

@@ -23,6 +23,8 @@ const e2eAIProvider: AIProvider = {
             rationale: 'Aligned with CSE coursework, Java/SQL skills, and API interests.',
             missingCoreSkills: ['System Design', 'Docker', 'Caching'],
             timelineEstimateWeeks: 12,
+            strengthsMatched: ['Java/C++', 'SQL Foundations'],
+            alternativePathways: ['Site Reliability Engineering', 'API Platform Engineering'],
           },
           {
             role: 'Cloud Platform Engineer',
@@ -30,6 +32,17 @@ const e2eAIProvider: AIProvider = {
             rationale: 'Strong synergy with Linux, containers, and backend reliability.',
             missingCoreSkills: ['Kubernetes', 'Terraform'],
             timelineEstimateWeeks: 14,
+            strengthsMatched: ['System Scripting'],
+            alternativePathways: ['DevSecOps Engineer'],
+          },
+          {
+            role: 'Full-Stack TypeScript Engineer',
+            fitScore: 74,
+            rationale: 'Builds naturally on web UI skills alongside REST backend fundamentals.',
+            missingCoreSkills: ['State Management', 'End-to-End Testing'],
+            timelineEstimateWeeks: 11,
+            strengthsMatched: ['Problem Solving'],
+            alternativePathways: ['Product Engineer'],
           },
         ],
         requiredSkillsForTarget: [
@@ -312,10 +325,220 @@ const e2eAIProvider: AIProvider = {
       };
     }
 
+    if (req.operation === 'learn-practice') {
+      const payload = {
+        questions: [
+          {
+            id: 'lq-1',
+            question: 'Which index structure minimizes range-scan I/O latency in PostgreSQL OLTP workloads?',
+            options: ['B-Tree index', 'Random hash array', 'Unsorted heap log', 'XML document node'],
+            correctIndex: 0,
+            explanation: 'B-Tree indexes keep sorted key pointers enabling efficient equality and range scans.',
+          },
+          {
+            id: 'lq-2',
+            question: 'Why enforce strict Zod validation at the API boundary before caching or persistence?',
+            options: [
+              'Only to format error strings',
+              'To reject malformed or oversized payloads before touching downstream state',
+              'To replace TLS encryption',
+              'To avoid database indexing',
+            ],
+            correctIndex: 1,
+            explanation: 'Boundary schema validation prevents invalid types, unexpected keys, and storage corruption.',
+          },
+          {
+            id: 'lq-3',
+            question: 'What prevents cross-user cache contamination in multi-tenant API caches?',
+            options: [
+              'Global shared prompt hash',
+              'Prefixing deterministic cache keys with authenticated user UID',
+              'Disabling HTTPS headers',
+              'Increasing response timeout',
+            ],
+            correctIndex: 1,
+            explanation: 'Scoping cache keys by verified Firebase UID guarantees strict tenant isolation.',
+          },
+        ],
+        revisionTip: 'Review EXPLAIN ANALYZE output and practice writing bounded TTL middleware.',
+      };
+      return {
+        data: req.schema.parse(payload),
+        metrics: {
+          provider: 'gemini',
+          model: 'gemini-3.5-flash-lite',
+          latencyMs: 12,
+          cacheHit: false,
+          fallbackUsed: false,
+        },
+      };
+    }
+
+    if (req.operation === 'identity-resume') {
+      const payload = {
+        heuristicCompatibilityScore: 76,
+        strengths: [
+          'Clear coursework and project foundations in TypeScript, SQL, and Git.',
+          'Demonstrated practical REST API implementation discipline.',
+        ],
+        skillAndExperienceGaps: [
+          'Quantified production latency/throughput metrics missing on project bullets.',
+          'Containerization and distributed caching evidence needs stronger proof.',
+        ],
+        roleSpecificImprovements: [
+          'Rewrite capstone project bullet to state measured p95 latency reduction or test coverage.',
+          'Add architecture decision trade-offs (SQL indexing, Zod validation) under technical skills.',
+        ],
+        portfolioSuggestions: [
+          'Pin 2 well-documented backend repositories with clean README benchmarks.',
+        ],
+        linkedinGuidance: {
+          headlineSuggestion: 'CSE Undergraduate | TypeScript, PostgreSQL & Cloud Backend Builder',
+          aboutSummaryChecklist: [
+            'Highlight top 2 shipped engineering projects with real problem statements',
+            'List verified internship availability window cleanly',
+          ],
+        },
+      };
+      return {
+        data: req.schema.parse(payload),
+        metrics: {
+          provider: 'gemini',
+          model: 'gemini-3.5-flash-lite',
+          latencyMs: 14,
+          cacheHit: false,
+          fallbackUsed: false,
+        },
+      };
+    }
+
+    if (req.operation === 'identity-interview-questions') {
+      const payload = {
+        questions: [
+          {
+            id: 'iq-1',
+            type: 'technical',
+            question: 'How would you prevent N+1 query bottlenecks in an API serving student roadmaps?',
+            focusSkill: 'SQL & Database Design',
+          },
+          {
+            id: 'iq-2',
+            type: 'system_design',
+            question: 'Design a per-user rate limiter and quota guard for an LLM-backed educational API.',
+            focusSkill: 'System Design & Caching',
+          },
+          {
+            id: 'iq-3',
+            type: 'behavioral',
+            question: 'Tell me about a time a failing production test changed your architectural design.',
+            focusSkill: 'Engineering Judgment',
+          },
+        ],
+      };
+      return {
+        data: req.schema.parse(payload),
+        metrics: {
+          provider: 'gemini',
+          model: 'gemini-3.5-flash-lite',
+          latencyMs: 11,
+          cacheHit: false,
+          fallbackUsed: false,
+        },
+      };
+    }
+
+    if (req.operation === 'identity-interview-evaluate') {
+      const payload = {
+        heuristicClarityScore: 82,
+        strengths: ['Clearly structured root cause analysis and concrete mitigation steps.'],
+        improvements: ['Quantify latency or throughput trade-offs using specific workload numbers.'],
+        modelOutline:
+          'State bottleneck -> propose bounded caching / batch query -> quantify verification metric -> explain failure fallback.',
+      };
+      return {
+        data: req.schema.parse(payload),
+        metrics: {
+          provider: 'gemini',
+          model: 'gemini-3.5-flash-lite',
+          latencyMs: 13,
+          cacheHit: false,
+          fallbackUsed: false,
+        },
+      };
+    }
+
+    if (req.operation === 'jobs-analyze') {
+      const payload = {
+        heuristicMatchScore: 74,
+        extractedRequiredSkills: ['Node.js', 'SQL & Database Design', 'REST APIs', 'Docker'],
+        matchedSkills: ['SQL & Database Design', 'REST APIs'],
+        missingSkills: ['Docker'],
+        eligibilityAssessment:
+          'Strong alignment with core backend requirements based on profile skills; close Docker containerization gap prior to interview loop.',
+        preparationPlan: [
+          'Containerize one existing Express/PostgreSQL service with multi-stage Dockerfile.',
+          'Practice 2 SQL query optimization and rate-limiting system scenarios.',
+        ],
+        interviewPrepFocus: [
+          'REST error handling, input validation, and database transactions',
+          'Walk through one deployed GitHub repository architecture end-to-end',
+        ],
+      };
+      return {
+        data: req.schema.parse(payload),
+        metrics: {
+          provider: 'gemini',
+          model: 'gemini-3.5-flash-lite',
+          latencyMs: 14,
+          cacheHit: false,
+          fallbackUsed: false,
+        },
+      };
+    }
+
     throw new Error(`Unexpected operation in E2E server: ${req.operation}`);
   },
-  async generateWithSearchGrounding<T>(_req: GroundedSearchRequest<T>) {
-    throw new Error('Not needed in offline E2E');
+  async generateWithSearchGrounding<T>(req: GroundedSearchRequest<T>) {
+    const now = new Date().toISOString();
+    const isOpportunity = req.userPrompt.includes('opportunities');
+    const payload = isOpportunity
+      ? {
+          summary:
+            'Grounded search surfaced official developer programs and student engineering initiatives.',
+          eligibilityNote: 'Check official organizing portal for active student eligibility dates.',
+        }
+      : {
+          guidanceSummary:
+            'Grounded search recommends official documentation and hands-on reference guides for this skill.',
+        };
+
+    return {
+      data: req.schema.parse(payload),
+      sources: isOpportunity
+        ? [
+            {
+              title: 'Google Summer of Code Official Portal',
+              url: 'https://summerofcode.withgoogle.com/',
+              retrievedAt: now,
+            },
+          ]
+        : [
+            {
+              title: 'PostgreSQL Official Indexing Documentation',
+              url: 'https://www.postgresql.org/docs/current/indexes.html',
+              retrievedAt: now,
+            },
+          ],
+      groundingAvailable: true,
+      metrics: {
+        provider: 'gemini',
+        model: 'gemini-3.5-flash-lite',
+        latencyMs: 18,
+        cacheHit: false,
+        fallbackUsed: false,
+        groundingUsed: true,
+      },
+    };
   },
 };
 

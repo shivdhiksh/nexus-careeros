@@ -115,7 +115,13 @@ describe('Phase 0 Firestore Serialization & Concurrency Resilience', () => {
 
   it('LOCAL-02: reports failed slices when Firebase clients are unavailable in firebase mode', async () => {
     const res = await loadUserWorkspace('u-test', 'firebase');
-    expect(res.failedSlices).toEqual(['profile', 'roadmap', 'projects', 'agent', 'github']);
+    expect(res.failedSlices).toEqual([
+      'profile',
+      'roadmap',
+      'projects',
+      'agent',
+      'github',
+    ]);
     expect(res.state.profile).toBeNull();
     expect(res.state.roadmap).toBeNull();
   });

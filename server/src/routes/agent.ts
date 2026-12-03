@@ -57,7 +57,8 @@ export function createAgentRouter(params: {
             })),
           studentQuestion: body.studentQuestion
             ? sanitizeUntrustedText(body.studentQuestion, 320)
-            : 'Provide weekly actionable priorities and check if my roadmap needs adjustments.',
+            : 'Provide weekly actionable priorities integrating my learning, projects, opportunities, identity, and applications.',
+          ...(body.crossOsContext ? { crossOsContext: body.crossOsContext } : {}),
         };
 
         const aiResult = await params.aiProvider.generateStructured({

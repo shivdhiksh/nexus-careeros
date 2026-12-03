@@ -21,6 +21,7 @@ interface ProjectIntelligenceProps {
   isBusy: boolean;
   onGenerateProjects: () => Promise<void>;
   onToggleMilestone: (projectId: string, milestoneId: string) => Promise<void>;
+  onSaveProjectEvidence: (projectId: string, evidenceUrl: string, evidenceNote: string) => Promise<void>;
   onAnalyzeGitHub: (username: string) => Promise<void>;
 }
 
@@ -32,11 +33,15 @@ export function ProjectIntelligence({
   isBusy,
   onGenerateProjects,
   onToggleMilestone,
+  onSaveProjectEvidence,
   onAnalyzeGitHub,
 }: ProjectIntelligenceProps) {
   const [githubInput, setGithubInput] = useState(
     profile.githubUsername ?? githubAnalysis?.username ?? '',
   );
+  const [evidenceDrafts, setEvidenceDrafts] = useState<
+    Record<string, { url: string; note: string }>
+  >({});
 
   return (
     <div className="space-y-6">
@@ -176,6 +181,82 @@ export function ProjectIntelligence({
                           <li key={item}>{item}</li>
                         ))}
                       </ul>
+                    </div>
+                  </div>
+
+                  {/* Portfolio Evidence Tracking */}
+                  <div className="pt-3 border-t border-[#2A2F3D]/70 space-y-2">
+                    <div className="font-mono-tech text-[11px] uppercase tracking-wider text-[#FF99AA]">
+                      Portfolio Evidence Tracker
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      <input
+                        type="url"
+                        aria-label={`Repo or Demo URL for ${project.title}`}
+                        value={evidenceDrafts[project.id]?.url ?? project.evidenceUrl ?? ''}
+                        onChange={(e) =>
+                          setEvidenceDrafts((prev) => ({
+                            ...prev,
+                            [project.id]: {
+                              url: e.target.value,
+                              note: prev[project.id]?.note ?? project.evidenceNote ?? '',
+                            },
+                          }))
+                        }
+                        placeholder="https://github.com/you/repo"
+                        className="px-2.5 py-1.5 rounded bg-[#12141A] border border-[#2A2F3D] text-xs text-[#EDF0F5]"
+                      />
+                      <input
+                        type="text"
+                        aria-label={`Verification note for ${project.title}`}
+                        value={evidenceDrafts[project.id]?.note ?? project.evidenceNote ?? ''}
+                        onChange={(e) =>
+                          setEvidenceDrafts((prev) => ({
+                            ...prev,
+                            [project.id]: {
+                              url: prev[project.id]?.url ?? project.evidenceUrl ?? '',
+                              note: e.target.value,
+                            },
+                          }))
+                        }
+                        placeholder="Deployed link / test benchmark note"
+                        className="px-2.5 py-1.5 rounded bg-[#12141A] border border-[#2A2F3D] text-xs text-[#EDF0F5]"
+                      />
+                    </div>
+                    <div className="flex items-center justify-between gap-2">
+                      {project.evidenceUrl ? (
+                        <a
+                          href={project.evidenceUrl}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="inline-flex items-center gap-1 text-[11px] text-emerald-300 hover:underline"
+                        >
+                          <ExternalLink className="h-3 w-3" aria-hidden="true" />
+                          Verified Evidence Attached
+                        </a>
+                      ) : (
+                        <span className="text-[11px] text-[#8E98AB]">
+                          Attach your GitHub repo or deployment proof URL.
+                        </span>
+                      )}
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => {
+                          const draft = evidenceDrafts[project.id] ?? {
+                            url: project.evidenceUrl ?? '',
+                            note: project.evidenceNote ?? '',
+                          };
+                          void onSaveProjectEvidence(
+                            project.id,
+                            draft.url.trim(),
+                            draft.note.trim(),
+                          );
+                        }}
+                        className="px-3 py-1 rounded bg-[#1A1D26] hover:bg-[#232836] border border-[#2A2F3D] text-[11px] text-[#EDF0F5]"
+                      >
+                        Save Evidence
+                      </button>
                     </div>
                   </div>
                 </div>

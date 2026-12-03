@@ -11,6 +11,7 @@ interface CareerAgentPanelProps {
   profile: StudentProfile;
   roadmap: AdaptiveRoadmap | null;
   advice: AgentAdviceSession | null;
+  connectedSummary?: string[];
   isBusy: boolean;
   onRequestAdvice: (question: string, useNemotron: boolean) => Promise<void>;
   onRespondToChange: (changeId: string, decision: 'accepted' | 'rejected') => Promise<void>;
@@ -20,6 +21,7 @@ export function CareerAgentPanel({
   profile,
   roadmap,
   advice,
+  connectedSummary = [],
   isBusy,
   onRequestAdvice,
   onRespondToChange,
@@ -60,10 +62,22 @@ export function CareerAgentPanel({
             Context-Aware Weekly Advisor & Patch Engine
           </h1>
           <p className="text-sm text-[#A6B0C0] mt-1">
-            Grounded in {profile.fullName}’s profile ({profile.branch}, Year {profile.yearOfStudy})
-            and active {roadmap.horizonDays}-day skill tree. Proposed roadmap changes require your
-            explicit Accept or Reject approval.
+            Grounded in {profile.fullName}’s profile ({profile.branch}, Year {profile.yearOfStudy}),
+            active {roadmap.horizonDays}-day skill tree, and connected Career OS signals. Proposed
+            roadmap changes require your explicit Accept or Reject approval.
           </p>
+          {connectedSummary.length > 0 && (
+            <div className="mt-2.5 flex flex-wrap gap-1.5">
+              {connectedSummary.map((badge) => (
+                <span
+                  key={badge}
+                  className="font-mono-tech text-[10px] px-2 py-0.5 rounded bg-[#090A0D] border border-[#2A2F3D] text-[#A6B0C0]"
+                >
+                  {badge}
+                </span>
+              ))}
+            </div>
+          )}
         </div>
 
         <form onSubmit={handleSubmit} className="space-y-3">

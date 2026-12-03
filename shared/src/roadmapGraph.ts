@@ -186,3 +186,16 @@ export function sanitizeUntrustedText(raw: string, maxLen = 280): string {
     .trim()
     .slice(0, maxLen);
 }
+
+/**
+ * Scrubs accidental email addresses, phone numbers, Aadhaar-like 12-digit IDs,
+ * and PAN-like identifiers before sending resume or JD text to AI endpoints.
+ */
+export function sanitizePiiForAI(raw: string, maxLen = 6000): string {
+  const scrubbed = raw
+    .replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, '[REDACTED_EMAIL]')
+    .replace(/(?:\+?\d{1,3}[-.\s]?)?(?:\(?\d{3,5}\)?[-.\s]?)?\d{5}[-.\s]?\d{5}\b/g, '[REDACTED_PHONE]')
+    .replace(/\b\d{4}[\s-]?\d{4}[\s-]?\d{4}\b/g, '[REDACTED_ID]')
+    .replace(/\b[A-Z]{5}\d{4}[A-Z]\b/g, '[REDACTED_PAN]');
+  return sanitizeUntrustedText(scrubbed, maxLen);
+}

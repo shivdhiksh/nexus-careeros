@@ -2,6 +2,7 @@ import { useEffect, useState, type SyntheticEvent } from 'react';
 import { Plus, Sparkles, Trash2, CheckCircle2 } from 'lucide-react';
 import {
   StudentProfileInputSchema,
+  type AptitudeProfile,
   type CareerRecommendation,
   type EngineeringBranch,
   type SkillLevel,
@@ -89,6 +90,15 @@ export function ProfileIntake({
     existingProfile?.constraints ?? ['College attendance & lab schedule (9 AM - 4 PM)'],
   );
   const [customConstraint, setCustomConstraint] = useState('');
+  const [aptitude, setAptitude] = useState<AptitudeProfile>(
+    existingProfile?.aptitudeProfile ?? {
+      systemsThinking: 4,
+      analyticalModeling: 3,
+      productDesign: 3,
+      infrastructureSecurity: 3,
+      preferredWorkStyle: 'builder',
+    },
+  );
   const [formError, setFormError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -139,6 +149,7 @@ export function ProfileIntake({
       ...(targetCompletionDate.trim() ? { targetCompletionDate: targetCompletionDate.trim() } : {}),
       constraints,
       ...(cleanGithub ? { githubUsername: cleanGithub } : {}),
+      aptitudeProfile: aptitude,
     };
 
     const validated = StudentProfileInputSchema.safeParse(candidate);
@@ -525,6 +536,66 @@ export function ProfileIntake({
             </div>
           </div>
 
+          {/* Interest & Aptitude Assessment (Block 1) */}
+          <div className="p-4 rounded-xl bg-[#090A0D]/70 border border-[#2A2F3D] space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-xs font-semibold uppercase tracking-wider text-[#FF99AA] font-mono-tech">
+                Interest & Aptitude Signal Matrix
+              </span>
+              <div className="flex items-center gap-2">
+                <label htmlFor="apt-work-style" className="text-xs text-[#A6B0C0]">
+                  Preferred Style
+                </label>
+                <select
+                  id="apt-work-style"
+                  value={aptitude.preferredWorkStyle}
+                  onChange={(e) =>
+                    setAptitude((prev) => ({
+                      ...prev,
+                      preferredWorkStyle: e.target.value as AptitudeProfile['preferredWorkStyle'],
+                    }))
+                  }
+                  className="px-2.5 py-1 rounded bg-[#12141A] border border-[#2A2F3D] text-xs text-[#EDF0F5]"
+                >
+                  <option value="builder">Product Builder</option>
+                  <option value="architect">Systems Architect</option>
+                  <option value="researcher">AI / Data Researcher</option>
+                  <option value="operator">Cloud & Security Operator</option>
+                </select>
+              </div>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+              {(
+                [
+                  ['systemsThinking', 'Systems & Backend'],
+                  ['analyticalModeling', 'Data & AI Modeling'],
+                  ['productDesign', 'Product & UI Engineering'],
+                  ['infrastructureSecurity', 'Cloud & Security'],
+                ] as const
+              ).map(([field, label]) => (
+                <div key={field}>
+                  <div className="flex justify-between mb-1">
+                    <label htmlFor={`apt-${field}`} className="text-[#A6B0C0]">
+                      {label}
+                    </label>
+                    <span className="font-mono-tech text-[#EDF0F5]">{aptitude[field]}/5</span>
+                  </div>
+                  <input
+                    id={`apt-${field}`}
+                    type="range"
+                    min={1}
+                    max={5}
+                    value={aptitude[field]}
+                    onChange={(e) =>
+                      setAptitude((prev) => ({ ...prev, [field]: Number(e.target.value) }))
+                    }
+                    className="w-full accent-[#D63A55]"
+                  />
+                </div>
+              ))}
+            </div>
+          </div>
+
           <div className="flex flex-wrap items-center gap-3 pt-4 border-t border-[#2A2F3D]">
             <button
               type="submit"
@@ -581,6 +652,16 @@ export function ProfileIntake({
                     <div className="text-[11px] font-mono-tech text-[#A6B0C0]">
                       Est. ramp: ~{rec.timelineEstimateWeeks} weeks
                     </div>
+                    {rec.strengthsMatched && rec.strengthsMatched.length > 0 && (
+                      <div className="text-[11px] text-emerald-300">
+                        Strengths: {rec.strengthsMatched.slice(0, 3).join(', ')}
+                      </div>
+                    )}
+                    {rec.alternativePathways && rec.alternativePathways.length > 0 && (
+                      <div className="text-[11px] text-[#8E98AB]">
+                        Alt pathways: {rec.alternativePathways.slice(0, 2).join(' · ')}
+                      </div>
+                    )}
                     <div className="flex flex-wrap gap-1 pt-1">
                       {rec.missingCoreSkills.slice(0, 5).map((ms) => (
                         <span

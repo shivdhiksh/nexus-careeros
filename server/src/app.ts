@@ -16,7 +16,11 @@ import { aiEndpointLimiter, generalApiLimiter } from './middleware/rateLimiter.j
 import { createAgentRouter } from './routes/agent.js';
 import { createGitHubRouter } from './routes/github.js';
 import { createHealthRouter } from './routes/health.js';
+import { createIdentityRouter } from './routes/identity.js';
 import { createIntelligenceRouter } from './routes/intelligence.js';
+import { createJobsRouter } from './routes/jobs.js';
+import { createLearnRouter } from './routes/learn.js';
+import { createOpportunitiesRouter } from './routes/opportunities.js';
 import { createProfileRouter } from './routes/profile.js';
 import { createProjectsRouter } from './routes/projects.js';
 import { createRoadmapRouter } from './routes/roadmap.js';
@@ -52,7 +56,8 @@ export function createApp(deps: AppDependencies = {}) {
       contentSecurityPolicy: {
         directives: {
           defaultSrc: ["'self'"],
-          scriptSrc: ["'self'"],
+          scriptSrc: ["'self'", 'https://apis.google.com'],
+          frameSrc: ["'self'", 'https://*.firebaseapp.com'],
           styleSrc: ["'self'", "'unsafe-inline'", 'https://fonts.googleapis.com'],
           fontSrc: ["'self'", 'https://fonts.gstatic.com', 'data:'],
           imgSrc: ["'self'", 'data:', 'https:'],
@@ -102,6 +107,15 @@ export function createApp(deps: AppDependencies = {}) {
   app.use('/api/roadmap', requireAuth, aiEndpointLimiter, createRoadmapRouter({ aiProvider, cache }));
   app.use('/api/projects', requireAuth, aiEndpointLimiter, createProjectsRouter({ aiProvider, cache }));
   app.use('/api/agent', requireAuth, aiEndpointLimiter, createAgentRouter({ aiProvider }));
+  app.use('/api/learn', requireAuth, aiEndpointLimiter, createLearnRouter({ aiProvider, cache }));
+  app.use(
+    '/api/opportunities',
+    requireAuth,
+    aiEndpointLimiter,
+    createOpportunitiesRouter({ aiProvider, cache }),
+  );
+  app.use('/api/identity', requireAuth, aiEndpointLimiter, createIdentityRouter({ aiProvider, cache }));
+  app.use('/api/jobs', requireAuth, aiEndpointLimiter, createJobsRouter({ aiProvider, cache }));
   app.use(
     '/api/intelligence',
     requireAuth,

@@ -22,7 +22,8 @@ service cloud.firestore {
           'uid', 'fullName', 'institution', 'branch', 'yearOfStudy', 'cgpa',
           'currentSkills', 'interests', 'targetCareer', 'secondaryGoals',
           'weeklyHoursAvailable', 'targetCompletionDate', 'constraints',
-          'githubUsername', 'careerRecommendations', 'requiredSkillsForTarget', 'updatedAt'
+          'githubUsername', 'aptitudeProfile', 'careerRecommendations',
+          'requiredSkillsForTarget', 'updatedAt'
         ])
         && request.resource.data.uid == userId
         && request.resource.data.fullName is string
@@ -111,6 +112,60 @@ service cloud.firestore {
         && request.resource.data.observedRepos is list
         && request.resource.data.observedRepos.size() <= 12;
       allow delete: if isOwner(userId) && docId == 'latest';
+    }
+
+    match /users/{userId}/learn/{docId} {
+      allow read: if isOwner(userId);
+      allow create, update: if isOwner(userId)
+        && docId == 'state'
+        && validPayloadSize()
+        && request.resource.data.keys().hasAll(['quizAttempts', 'weakSkills', 'updatedAt'])
+        && request.resource.data.keys().hasOnly(['quizAttempts', 'weakSkills', 'updatedAt'])
+        && request.resource.data.quizAttempts is list
+        && request.resource.data.quizAttempts.size() <= 25
+        && request.resource.data.weakSkills is list
+        && request.resource.data.weakSkills.size() <= 12;
+      allow delete: if isOwner(userId) && docId == 'state';
+    }
+
+    match /users/{userId}/opportunities/{docId} {
+      allow read: if isOwner(userId);
+      allow create, update: if isOwner(userId)
+        && docId == 'tracked'
+        && validPayloadSize()
+        && request.resource.data.keys().hasAll(['items', 'updatedAt'])
+        && request.resource.data.keys().hasOnly(['items', 'updatedAt'])
+        && request.resource.data.items is list
+        && request.resource.data.items.size() <= 30;
+      allow delete: if isOwner(userId) && docId == 'tracked';
+    }
+
+    match /users/{userId}/identity/{docId} {
+      allow read: if isOwner(userId);
+      allow create, update: if isOwner(userId)
+        && docId == 'latest'
+        && validPayloadSize()
+        && request.resource.data.keys().hasAll(['interviewQuestions', 'interviewFeedbacks', 'updatedAt'])
+        && request.resource.data.keys().hasOnly([
+          'resumeAnalysis', 'interviewQuestions', 'interviewFeedbacks', 'updatedAt'
+        ])
+        && request.resource.data.interviewQuestions is list
+        && request.resource.data.interviewQuestions.size() <= 6
+        && request.resource.data.interviewFeedbacks is list
+        && request.resource.data.interviewFeedbacks.size() <= 10;
+      allow delete: if isOwner(userId) && docId == 'latest';
+    }
+
+    match /users/{userId}/applications/{docId} {
+      allow read: if isOwner(userId);
+      allow create, update: if isOwner(userId)
+        && docId == 'tracked'
+        && validPayloadSize()
+        && request.resource.data.keys().hasAll(['applications', 'updatedAt'])
+        && request.resource.data.keys().hasOnly(['lastAnalysis', 'applications', 'updatedAt'])
+        && request.resource.data.applications is list
+        && request.resource.data.applications.size() <= 30;
+      allow delete: if isOwner(userId) && docId == 'tracked';
     }
 
     match /{document=**} {

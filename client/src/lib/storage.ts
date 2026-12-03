@@ -1,19 +1,41 @@
 import {
   AdaptiveRoadmapSchema,
   AgentAdviceSessionSchema,
+  AptitudeProfileSchema,
   GitHubPortfolioAnalysisSchema,
+  IdentityStateSchema,
+  JobsStateSchema,
+  LearnStateSchema,
+  OpportunitiesStateSchema,
   ProjectBlueprintSchema,
   StudentProfileSchema,
   type AdaptiveRoadmap,
   type AgentAdviceSession,
   type GitHubPortfolioAnalysis,
+  type IdentityState,
+  type JobsState,
+  type LearnState,
+  type OpportunitiesState,
   type ProjectBlueprint,
   type StudentProfile,
 } from '@nexus/shared';
 import { z } from 'zod';
 import { getFirebaseClients } from './firebase';
 
-export type WorkspaceSlice = 'profile' | 'roadmap' | 'projects' | 'agent' | 'github';
+const USE_EXTENDED_FIRESTORE =
+  import.meta.env.VITE_ENABLE_EXTENDED_FIRESTORE === 'true' ||
+  import.meta.env.VITE_USE_FIREBASE_EMULATOR === 'true';
+
+export type WorkspaceSlice =
+  | 'profile'
+  | 'roadmap'
+  | 'projects'
+  | 'agent'
+  | 'github'
+  | 'learn'
+  | 'opportunities'
+  | 'identity'
+  | 'jobs';
 
 export interface CareerWorkspaceState {
   profile: StudentProfile | null;
@@ -21,6 +43,10 @@ export interface CareerWorkspaceState {
   projects: ProjectBlueprint[];
   agentAdvice: AgentAdviceSession | null;
   githubAnalysis: GitHubPortfolioAnalysis | null;
+  learnState: LearnState | null;
+  opportunitiesState: OpportunitiesState | null;
+  identityState: IdentityState | null;
+  jobsState: JobsState | null;
 }
 
 export interface WorkspaceLoadResult {
@@ -158,6 +184,10 @@ export async function loadUserWorkspace(
         projects: readLocalSlice(uid, 'projects', z.array(ProjectBlueprintSchema)) ?? [],
         agentAdvice: readLocalSlice(uid, 'agent', AgentAdviceSessionSchema),
         githubAnalysis: readLocalSlice(uid, 'github', GitHubPortfolioAnalysisSchema),
+        learnState: readLocalSlice(uid, 'learn', LearnStateSchema),
+        opportunitiesState: readLocalSlice(uid, 'opportunities', OpportunitiesStateSchema),
+        identityState: readLocalSlice(uid, 'identity', IdentityStateSchema),
+        jobsState: readLocalSlice(uid, 'jobs', JobsStateSchema),
       },
       failedSlices: [],
       corruptedSlices: [],
@@ -167,7 +197,17 @@ export async function loadUserWorkspace(
   const clients = await getFirebaseClients();
   if (!clients) {
     return {
-      state: { profile: null, roadmap: null, projects: [], agentAdvice: null, githubAnalysis: null },
+      state: {
+        profile: null,
+        roadmap: null,
+        projects: [],
+        agentAdvice: null,
+        githubAnalysis: null,
+        learnState: null,
+        opportunitiesState: null,
+        identityState: null,
+        jobsState: null,
+      },
       failedSlices: ['profile', 'roadmap', 'projects', 'agent', 'github'],
       corruptedSlices: [],
     };
@@ -176,7 +216,7 @@ export async function loadUserWorkspace(
   const { db } = clients;
   const { doc, getDoc } = await import('firebase/firestore/lite');
 
-  const settled = await Promise.allSettled([
+  const corePromise = Promise.allSettled([
     getDoc(doc(db, 'users', uid, 'profile', 'current')),
     getDoc(doc(db, 'users', uid, 'roadmap', 'active')),
     getDoc(doc(db, 'users', uid, 'projects', 'recommended')),
@@ -184,23 +224,44 @@ export async function loadUserWorkspace(
     getDoc(doc(db, 'users', uid, 'github', 'latest')),
   ]);
 
-  const [profileRes, roadmapRes, projectsRes, agentRes, githubRes] = settled;
-  const sliceOrder: WorkspaceSlice[] = ['profile', 'roadmap', 'projects', 'agent', 'github'];
+  const extendedPromise = USE_EXTENDED_FIRESTORE
+    ? Promise.allSettled([
+        getDoc(doc(db, 'users', uid, 'learn', 'state')),
+        getDoc(doc(db, 'users', uid, 'opportunities', 'tracked')),
+        getDoc(doc(db, 'users', uid, 'identity', 'latest')),
+        getDoc(doc(db, 'users', uid, 'applications', 'tracked')),
+      ])
+    : Promise.resolve(null);
+
+  const [coreSettled, extendedSettled] = await Promise.all([corePromise, extendedPromise]);
+
+  const [profileRes, roadmapRes, projectsRes, agentRes, githubRes] = coreSettled;
+  const coreSlices: WorkspaceSlice[] = ['profile', 'roadmap', 'projects', 'agent', 'github'];
   const failedSlices: WorkspaceSlice[] = [];
   const corruptedSlices: WorkspaceSlice[] = [];
 
-  settled.forEach((result, idx) => {
+  coreSettled.forEach((result, idx) => {
     if (result.status === 'rejected') {
-      const slice = sliceOrder[idx];
+      const slice = coreSlices[idx];
       if (slice) failedSlices.push(slice);
     }
   });
 
+  const localAptitude = readLocalSlice(uid, 'aptitude', AptitudeProfileSchema);
+
   let profile: StudentProfile | null = null;
   if (profileRes.status === 'fulfilled' && profileRes.value.exists()) {
     const parsed = StudentProfileSchema.safeParse(profileRes.value.data());
-    if (parsed.success) profile = parsed.data;
-    else corruptedSlices.push('profile');
+    if (parsed.success) {
+      profile = {
+        ...parsed.data,
+        ...(parsed.data.aptitudeProfile
+          ? {}
+          : localAptitude
+            ? { aptitudeProfile: localAptitude }
+            : {}),
+      };
+    } else corruptedSlices.push('profile');
   }
 
   let roadmap: AdaptiveRoadmap | null = null;
@@ -231,6 +292,35 @@ export async function loadUserWorkspace(
     else corruptedSlices.push('github');
   }
 
+  let learnState: LearnState | null = readLocalSlice(uid, 'learn', LearnStateSchema);
+  let opportunitiesState: OpportunitiesState | null = readLocalSlice(
+    uid,
+    'opportunities',
+    OpportunitiesStateSchema,
+  );
+  let identityState: IdentityState | null = readLocalSlice(uid, 'identity', IdentityStateSchema);
+  let jobsState: JobsState | null = readLocalSlice(uid, 'jobs', JobsStateSchema);
+
+  if (extendedSettled) {
+    const [learnRes, opportunitiesRes, identityRes, jobsRes] = extendedSettled;
+    if (learnRes.status === 'fulfilled' && learnRes.value.exists()) {
+      const parsed = LearnStateSchema.safeParse(learnRes.value.data());
+      if (parsed.success) learnState = parsed.data;
+    }
+    if (opportunitiesRes.status === 'fulfilled' && opportunitiesRes.value.exists()) {
+      const parsed = OpportunitiesStateSchema.safeParse(opportunitiesRes.value.data());
+      if (parsed.success) opportunitiesState = parsed.data;
+    }
+    if (identityRes.status === 'fulfilled' && identityRes.value.exists()) {
+      const parsed = IdentityStateSchema.safeParse(identityRes.value.data());
+      if (parsed.success) identityState = parsed.data;
+    }
+    if (jobsRes.status === 'fulfilled' && jobsRes.value.exists()) {
+      const parsed = JobsStateSchema.safeParse(jobsRes.value.data());
+      if (parsed.success) jobsState = parsed.data;
+    }
+  }
+
   return {
     state: {
       profile,
@@ -238,6 +328,10 @@ export async function loadUserWorkspace(
       projects,
       agentAdvice,
       githubAnalysis,
+      learnState,
+      opportunitiesState,
+      identityState,
+      jobsState,
     },
     failedSlices,
     corruptedSlices,
@@ -250,12 +344,20 @@ export async function saveStudentProfile(
   profile: StudentProfile,
 ): Promise<void> {
   const valid = stripUndefinedDeep(StudentProfileSchema.parse(profile));
+  if (valid.aptitudeProfile) {
+    writeLocalSlice(uid, 'aptitude', valid.aptitudeProfile);
+  }
+  const cloudPayload: StudentProfile = { ...valid };
+  if (!USE_EXTENDED_FIRESTORE) {
+    delete cloudPayload.aptitudeProfile;
+  }
+
   return enqueueSliceWrite(`${uid}:profile`, async () => {
     if (mode === 'firebase') {
       const clients = await getFirebaseClients();
       if (clients) {
         const { doc, setDoc } = await import('firebase/firestore/lite');
-        await setDoc(doc(clients.db, 'users', uid, 'profile', 'current'), valid);
+        await setDoc(doc(clients.db, 'users', uid, 'profile', 'current'), cloudPayload);
       }
     }
     writeLocalSlice(uid, 'profile', valid);
@@ -347,5 +449,77 @@ export async function saveGitHubAnalysis(
       }
     }
     writeLocalSlice(uid, 'github', valid);
+  });
+}
+
+export async function saveLearnState(
+  uid: string,
+  mode: 'firebase' | 'local-session',
+  state: LearnState,
+): Promise<void> {
+  const valid = stripUndefinedDeep(LearnStateSchema.parse(state));
+  return enqueueSliceWrite(`${uid}:learn`, async () => {
+    if (mode === 'firebase' && USE_EXTENDED_FIRESTORE) {
+      const clients = await getFirebaseClients();
+      if (clients) {
+        const { doc, setDoc } = await import('firebase/firestore/lite');
+        await setDoc(doc(clients.db, 'users', uid, 'learn', 'state'), valid);
+      }
+    }
+    writeLocalSlice(uid, 'learn', valid);
+  });
+}
+
+export async function saveOpportunitiesState(
+  uid: string,
+  mode: 'firebase' | 'local-session',
+  state: OpportunitiesState,
+): Promise<void> {
+  const valid = stripUndefinedDeep(OpportunitiesStateSchema.parse(state));
+  return enqueueSliceWrite(`${uid}:opportunities`, async () => {
+    if (mode === 'firebase' && USE_EXTENDED_FIRESTORE) {
+      const clients = await getFirebaseClients();
+      if (clients) {
+        const { doc, setDoc } = await import('firebase/firestore/lite');
+        await setDoc(doc(clients.db, 'users', uid, 'opportunities', 'tracked'), valid);
+      }
+    }
+    writeLocalSlice(uid, 'opportunities', valid);
+  });
+}
+
+export async function saveIdentityState(
+  uid: string,
+  mode: 'firebase' | 'local-session',
+  state: IdentityState,
+): Promise<void> {
+  const valid = stripUndefinedDeep(IdentityStateSchema.parse(state));
+  return enqueueSliceWrite(`${uid}:identity`, async () => {
+    if (mode === 'firebase' && USE_EXTENDED_FIRESTORE) {
+      const clients = await getFirebaseClients();
+      if (clients) {
+        const { doc, setDoc } = await import('firebase/firestore/lite');
+        await setDoc(doc(clients.db, 'users', uid, 'identity', 'latest'), valid);
+      }
+    }
+    writeLocalSlice(uid, 'identity', valid);
+  });
+}
+
+export async function saveJobsState(
+  uid: string,
+  mode: 'firebase' | 'local-session',
+  state: JobsState,
+): Promise<void> {
+  const valid = stripUndefinedDeep(JobsStateSchema.parse(state));
+  return enqueueSliceWrite(`${uid}:jobs`, async () => {
+    if (mode === 'firebase' && USE_EXTENDED_FIRESTORE) {
+      const clients = await getFirebaseClients();
+      if (clients) {
+        const { doc, setDoc } = await import('firebase/firestore/lite');
+        await setDoc(doc(clients.db, 'users', uid, 'applications', 'tracked'), valid);
+      }
+    }
+    writeLocalSlice(uid, 'jobs', valid);
   });
 }

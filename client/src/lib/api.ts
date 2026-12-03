@@ -7,15 +7,32 @@ import type {
   GenerateRoadmapRequest,
   GitHubAnalyzeRequest,
   GitHubPortfolioAnalysis,
+  IdentityState,
+  InterviewEvaluateRequest,
+  InterviewFeedback,
+  InterviewQuestion,
+  InterviewQuestionsRequest,
+  JobAnalyzeRequest,
+  JobMatchAnalysis,
+  LearnPracticeRequest,
+  LearnPracticeResponse,
+  LearnResourcesRequest,
+  LearnResourcesResponse,
   LiveCareerIntelligence,
   LiveIntelligenceRequest,
+  OpportunityDiscoverRequest,
+  OpportunityDiscoverResponse,
   ProjectBlueprint,
   RecalculateRoadmapRequest,
   RecommendProjectsRequest,
+  ResumeAnalysisResult,
+  ResumeAnalyzeRequest,
   StudentProfileInput,
   StudentSkill,
   AIMetrics,
 } from '@nexus/shared';
+
+export type { IdentityState };
 
 export interface SystemHealthStatus {
   status: string;
@@ -182,6 +199,83 @@ export function analyzeGitHubPortfolio(
   getIdToken: () => Promise<string | null>,
 ): Promise<GitHubPortfolioAnalysis> {
   return apiRequest('/api/github/analyze', {
+    method: 'POST',
+    body: payload,
+    getIdToken,
+  });
+}
+
+export function fetchLearnPractice(
+  payload: LearnPracticeRequest,
+  getIdToken: () => Promise<string | null>,
+): Promise<LearnPracticeResponse> {
+  return apiRequest('/api/learn/practice', {
+    method: 'POST',
+    body: payload,
+    getIdToken,
+  });
+}
+
+export function fetchLearnResources(
+  payload: LearnResourcesRequest,
+  getIdToken: () => Promise<string | null>,
+): Promise<LearnResourcesResponse> {
+  return apiRequest('/api/learn/resources', {
+    method: 'POST',
+    body: payload,
+    getIdToken,
+  });
+}
+
+export function discoverOpportunities(
+  payload: OpportunityDiscoverRequest,
+  getIdToken: () => Promise<string | null>,
+): Promise<OpportunityDiscoverResponse> {
+  return apiRequest('/api/opportunities/discover', {
+    method: 'POST',
+    body: payload,
+    getIdToken,
+  });
+}
+
+export function analyzeResumeIdentity(
+  payload: ResumeAnalyzeRequest,
+  getIdToken: () => Promise<string | null>,
+): Promise<ResumeAnalysisResult> {
+  return apiRequest('/api/identity/analyze-resume', {
+    method: 'POST',
+    body: payload,
+    getIdToken,
+  });
+}
+
+export function generateInterviewQuestions(
+  payload: InterviewQuestionsRequest,
+  getIdToken: () => Promise<string | null>,
+): Promise<{ questions: InterviewQuestion[]; metrics: AIMetrics }> {
+  return apiRequest('/api/identity/interview/questions', {
+    method: 'POST',
+    body: payload,
+    getIdToken,
+  });
+}
+
+export function evaluateInterviewAnswer(
+  payload: InterviewEvaluateRequest,
+  getIdToken: () => Promise<string | null>,
+): Promise<{ feedback: InterviewFeedback }> {
+  return apiRequest('/api/identity/interview/evaluate', {
+    method: 'POST',
+    body: payload,
+    getIdToken,
+  });
+}
+
+export function analyzeJobDescription(
+  payload: JobAnalyzeRequest,
+  getIdToken: () => Promise<string | null>,
+): Promise<JobMatchAnalysis> {
+  return apiRequest('/api/jobs/analyze', {
     method: 'POST',
     body: payload,
     getIdToken,

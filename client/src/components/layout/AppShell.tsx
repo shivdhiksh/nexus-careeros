@@ -2,10 +2,14 @@ import type { ReactNode } from 'react';
 import {
   Activity,
   Bot,
+  Briefcase,
   Compass,
+  FileCheck2,
   FolderGit2,
   GitBranch,
+  GraduationCap,
   Layers,
+  Radar,
   ShieldCheck,
   UserCheck,
 } from 'lucide-react';
@@ -16,8 +20,12 @@ export type ActiveTabId =
   | 'command'
   | 'profile'
   | 'roadmap'
-  | 'twin'
+  | 'learn'
   | 'projects'
+  | 'twin'
+  | 'radar'
+  | 'identity'
+  | 'jobs'
   | 'agent';
 
 interface AppShellProps {
@@ -33,11 +41,15 @@ interface AppShellProps {
 
 const NAV_ITEMS: Array<{ id: ActiveTabId; label: string; shortLabel: string; icon: typeof Compass }> = [
   { id: 'command', label: 'Command Center', shortLabel: 'Command', icon: Compass },
-  { id: 'profile', label: 'Student Profile', shortLabel: 'Profile', icon: UserCheck },
-  { id: 'roadmap', label: 'Adaptive Skill Tree', shortLabel: 'Roadmap', icon: GitBranch },
-  { id: 'twin', label: 'Career Digital Twin', shortLabel: 'Digital Twin', icon: Layers },
-  { id: 'projects', label: 'Projects & GitHub', shortLabel: 'Projects', icon: FolderGit2 },
-  { id: 'agent', label: 'AI Career Agent', shortLabel: 'AI Agent', icon: Bot },
+  { id: 'profile', label: 'AI Discovery', shortLabel: 'Profile', icon: UserCheck },
+  { id: 'roadmap', label: 'Career Roadmap', shortLabel: 'Roadmap', icon: GitBranch },
+  { id: 'learn', label: 'Learn & Upskill', shortLabel: 'Learn', icon: GraduationCap },
+  { id: 'projects', label: 'Build & Showcase', shortLabel: 'Projects', icon: FolderGit2 },
+  { id: 'twin', label: 'Career Digital Twin', shortLabel: 'Twin', icon: Layers },
+  { id: 'radar', label: 'Opportunity Radar', shortLabel: 'Radar', icon: Radar },
+  { id: 'identity', label: 'Identity & Interview', shortLabel: 'Identity', icon: FileCheck2 },
+  { id: 'jobs', label: 'Internships & Jobs', shortLabel: 'Jobs', icon: Briefcase },
+  { id: 'agent', label: 'AI Career Agent', shortLabel: 'Agent', icon: Bot },
 ];
 
 export function AppShell({

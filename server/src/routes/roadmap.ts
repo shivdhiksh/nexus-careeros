@@ -131,7 +131,8 @@ export function createRoadmapRouter(params: {
       try {
         const body = req.body as RecalculateRoadmapRequest;
         const uid = getAuthenticatedUid(req);
-        const { profile, existingRoadmap, trigger, changeReason, useVerificationAgent } = body;
+        const { profile, existingRoadmap, trigger, changeReason, simulationMode, useVerificationAgent } =
+          body;
 
         const completedSummaries = existingRoadmap.nodes
           .filter((n) => n.status === 'completed')
@@ -162,6 +163,7 @@ export function createRoadmapRouter(params: {
             targetCompletionDate: sanitizeUntrustedText(profile.targetCompletionDate ?? '', 40),
             constraints: profile.constraints.map((c) => sanitizeUntrustedText(c, 90)),
             skills: profile.currentSkills.map((s) => `${sanitizeUntrustedText(s.name, 40)}:${s.level}`),
+            ...(simulationMode ? { simulationMode } : {}),
             changeReason: sanitizeUntrustedText(changeReason, 200),
             preservedCompletedNodes: completedSummaries,
             currentUnfinishedNodes: unfinishedSummaries,

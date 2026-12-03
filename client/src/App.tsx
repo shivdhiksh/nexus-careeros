@@ -5,15 +5,28 @@ import {
   type AdaptiveRoadmap,
   type AgentAdviceSession,
   type AIMetrics,
+  type ApplicationStatus,
   type CareerRecommendation,
   type DigitalTwinScenarioInput,
   type GitHubPortfolioAnalysis,
+  type IdentityState,
+  type JobsState,
+  type LearnPracticeResponse,
+  type LearnResourcesResponse,
+  type LearnState,
   type LiveCareerIntelligence,
+  type OpportunitiesState,
+  type OpportunityCategory,
+  type OpportunityDiscoverResponse,
   type ProjectBlueprint,
+  type QuizAttempt,
   type RoadmapNode,
   type RoadmapNodeStatus,
+  type SavedOpportunity,
+  type SkillLevel,
   type StudentProfile,
   type StudentProfileInput,
+  type TrackedApplication,
 } from '@nexus/shared';
 import { AlertCircle, Loader2, RefreshCw } from 'lucide-react';
 import { AppShell, type ActiveTabId } from './components/layout/AppShell';
@@ -22,10 +35,17 @@ import { CommandCenter } from './components/command/CommandCenter';
 import {
   adviseStudentAgent,
   analyzeGitHubPortfolio,
+  analyzeJobDescription,
+  analyzeResumeIdentity,
   analyzeStudentProfile,
+  discoverOpportunities,
+  evaluateInterviewAnswer,
+  fetchLearnPractice,
+  fetchLearnResources,
   fetchLiveCareerTrends,
   fetchSystemHealth,
   generateAdaptiveRoadmap,
+  generateInterviewQuestions,
   recalculateAdaptiveRoadmap,
   recommendProjects,
   type SystemHealthStatus,
@@ -36,6 +56,10 @@ import {
   saveActiveRoadmap,
   saveAgentAdvice,
   saveGitHubAnalysis,
+  saveIdentityState,
+  saveJobsState,
+  saveLearnState,
+  saveOpportunitiesState,
   saveProjects,
   saveStudentProfile,
   type WorkspaceSlice,
@@ -47,12 +71,30 @@ const ProfileIntake = lazy(() =>
 const SkillTreeView = lazy(() =>
   import('./components/roadmap/SkillTreeView').then((m) => ({ default: m.SkillTreeView })),
 );
+const LearnUpskillModule = lazy(() =>
+  import('./components/learn/LearnUpskillModule').then((m) => ({ default: m.LearnUpskillModule })),
+);
 const CareerDigitalTwin = lazy(() =>
   import('./components/twin/CareerDigitalTwin').then((m) => ({ default: m.CareerDigitalTwin })),
 );
 const ProjectIntelligence = lazy(() =>
   import('./components/projects/ProjectIntelligence').then((m) => ({
     default: m.ProjectIntelligence,
+  })),
+);
+const OpportunityRadarModule = lazy(() =>
+  import('./components/radar/OpportunityRadarModule').then((m) => ({
+    default: m.OpportunityRadarModule,
+  })),
+);
+const ProfessionalIdentityModule = lazy(() =>
+  import('./components/identity/ProfessionalIdentityModule').then((m) => ({
+    default: m.ProfessionalIdentityModule,
+  })),
+);
+const InternshipJobModule = lazy(() =>
+  import('./components/jobs/InternshipJobModule').then((m) => ({
+    default: m.InternshipJobModule,
   })),
 );
 const CareerAgentPanel = lazy(() =>
@@ -74,8 +116,28 @@ function toProfileInput(p: StudentProfile): StudentProfileInput {
     ...(p.targetCompletionDate ? { targetCompletionDate: p.targetCompletionDate } : {}),
     constraints: p.constraints,
     ...(p.githubUsername ? { githubUsername: p.githubUsername } : {}),
+    ...(p.aptitudeProfile ? { aptitudeProfile: p.aptitudeProfile } : {}),
   };
 }
+
+const DEFAULT_LEARN_STATE: LearnState = {
+  quizAttempts: [],
+  weakSkills: [],
+  updatedAt: new Date(0).toISOString(),
+};
+const DEFAULT_OPPORTUNITIES_STATE: OpportunitiesState = {
+  items: [],
+  updatedAt: new Date(0).toISOString(),
+};
+const DEFAULT_IDENTITY_STATE: IdentityState = {
+  interviewQuestions: [],
+  interviewFeedbacks: [],
+  updatedAt: new Date(0).toISOString(),
+};
+const DEFAULT_JOBS_STATE: JobsState = {
+  applications: [],
+  updatedAt: new Date(0).toISOString(),
+};
 
 export function App() {
   const [session, setSession] = useState<SessionIdentity | null>(null);
@@ -88,6 +150,15 @@ export function App() {
   const [agentAdvice, setAgentAdvice] = useState<AgentAdviceSession | null>(null);
   const [liveTrends, setLiveTrends] = useState<LiveCareerIntelligence | null>(null);
   const [githubAnalysis, setGithubAnalysis] = useState<GitHubPortfolioAnalysis | null>(null);
+  const [learnState, setLearnState] = useState<LearnState>(DEFAULT_LEARN_STATE);
+  const [practiceSession, setPracticeSession] = useState<LearnPracticeResponse | null>(null);
+  const [resourcesSession, setResourcesSession] = useState<LearnResourcesResponse | null>(null);
+  const [opportunitiesState, setOpportunitiesState] = useState<OpportunitiesState>(
+    DEFAULT_OPPORTUNITIES_STATE,
+  );
+  const [latestDiscovery, setLatestDiscovery] = useState<OpportunityDiscoverResponse | null>(null);
+  const [identityState, setIdentityState] = useState<IdentityState>(DEFAULT_IDENTITY_STATE);
+  const [jobsState, setJobsState] = useState<JobsState>(DEFAULT_JOBS_STATE);
 
   const [simulatedRoadmap, setSimulatedRoadmap] = useState<AdaptiveRoadmap | null>(null);
   const [simScenario, setSimScenario] = useState<DigitalTwinScenarioInput | null>(null);
@@ -110,6 +181,10 @@ export function App() {
     setProjects(result.state.projects);
     setAgentAdvice(result.state.agentAdvice);
     setGithubAnalysis(result.state.githubAnalysis);
+    setLearnState(result.state.learnState ?? DEFAULT_LEARN_STATE);
+    setOpportunitiesState(result.state.opportunitiesState ?? DEFAULT_OPPORTUNITIES_STATE);
+    setIdentityState(result.state.identityState ?? DEFAULT_IDENTITY_STATE);
+    setJobsState(result.state.jobsState ?? DEFAULT_JOBS_STATE);
 
     const blocked = Array.from(new Set([...result.failedSlices, ...result.corruptedSlices]));
     setBlockedSlices(blocked);
@@ -142,6 +217,10 @@ export function App() {
         setProjects(result.state.projects);
         setAgentAdvice(result.state.agentAdvice);
         setGithubAnalysis(result.state.githubAnalysis);
+        setLearnState(result.state.learnState ?? DEFAULT_LEARN_STATE);
+        setOpportunitiesState(result.state.opportunitiesState ?? DEFAULT_OPPORTUNITIES_STATE);
+        setIdentityState(result.state.identityState ?? DEFAULT_IDENTITY_STATE);
+        setJobsState(result.state.jobsState ?? DEFAULT_JOBS_STATE);
 
         const blocked = Array.from(new Set([...result.failedSlices, ...result.corruptedSlices]));
         setBlockedSlices(blocked);
@@ -591,11 +670,61 @@ export function App() {
     setErrorBanner(null);
     try {
       assertSliceWritable('agent');
+      const avgQuizScore =
+        learnState.quizAttempts.length > 0
+          ? Math.round(
+              learnState.quizAttempts.reduce((s, a) => s + a.scorePct, 0) /
+                learnState.quizAttempts.length,
+            )
+          : 0;
+      const savedDeadlines = opportunitiesState.items
+        .map((i) => i.deadline)
+        .filter((d): d is string => Boolean(d))
+        .sort();
+
       const res = await adviseStudentAgent(
         {
           profile: toProfileInput(profile),
           roadmap,
           studentQuestion: question,
+          crossOsContext: {
+            projectsSummary: {
+              total: projects.length,
+              completedMilestones: projects.reduce(
+                (sum, p) => sum + p.milestones.filter((m) => m.completed).length,
+                0,
+              ),
+              ...(githubAnalysis?.username ? { githubUsername: githubAnalysis.username } : {}),
+              topLanguages: (githubAnalysis?.topLanguages ?? []).slice(0, 4).map((l) => l.language),
+            },
+            learningSummary: {
+              quizAttemptsCount: learnState.quizAttempts.length,
+              averageQuizScore: avgQuizScore,
+              weakSkills: learnState.weakSkills.slice(0, 6),
+            },
+            opportunitiesSummary: {
+              savedCount: opportunitiesState.items.length,
+              ...(savedDeadlines[0] ? { nearestDeadline: savedDeadlines[0] } : {}),
+              titles: opportunitiesState.items.slice(0, 4).map((i) => i.title),
+            },
+            identitySummary: {
+              ...(identityState.resumeAnalysis
+                ? {
+                    heuristicResumeScore:
+                      identityState.resumeAnalysis.heuristicCompatibilityScore,
+                    topGap: identityState.resumeAnalysis.skillAndExperienceGaps[0],
+                  }
+                : {}),
+              interviewFeedbackCount: identityState.interviewFeedbacks.length,
+            },
+            applicationsSummary: {
+              total: jobsState.applications.length,
+              interviewingCount: jobsState.applications.filter(
+                (a) => a.status === 'interviewing',
+              ).length,
+              targetRoles: jobsState.applications.slice(0, 4).map((a) => a.roleTitle),
+            },
+          },
           useVerificationAgent: useNemotron,
         },
         session.getIdToken,
@@ -607,6 +736,328 @@ export function App() {
       setErrorBanner(err instanceof Error ? err.message : 'Career agent request failed.');
     } finally {
       setIsBusy(false);
+    }
+  };
+
+  // --- Block 4 Portfolio Evidence ---
+  const handleSaveProjectEvidence = async (
+    projectId: string,
+    evidenceUrl: string,
+    evidenceNote: string,
+  ) => {
+    if (!session) return;
+    setErrorBanner(null);
+    try {
+      assertSliceWritable('projects');
+      if (evidenceUrl && !/^https:\/\//i.test(evidenceUrl)) {
+        setErrorBanner('Portfolio evidence URL must start with https://');
+        return;
+      }
+      const nextProjects = projects.map((proj) => {
+        if (proj.id !== projectId) return proj;
+        const next = { ...proj };
+        if (evidenceUrl) next.evidenceUrl = evidenceUrl;
+        else delete next.evidenceUrl;
+        if (evidenceNote) next.evidenceNote = evidenceNote;
+        else delete next.evidenceNote;
+        return next;
+      });
+      await saveProjects(session.uid, session.mode, nextProjects);
+      setProjects(nextProjects);
+      setStatusNotice('Saved portfolio evidence to project blueprint.');
+    } catch (err) {
+      setErrorBanner(err instanceof Error ? err.message : 'Failed to save portfolio evidence.');
+    }
+  };
+
+  // --- Block 3 Learn & Upskill Handlers ---
+  const handleRequestPractice = async (skill: string, level: SkillLevel) => {
+    if (!session || !profile) return;
+    setIsBusy(true);
+    setErrorBanner(null);
+    try {
+      const res = await fetchLearnPractice(
+        { skill, level, targetCareer: profile.targetCareer },
+        session.getIdToken,
+      );
+      setLastMetrics(res.metrics);
+      setPracticeSession(res);
+    } catch (err) {
+      setErrorBanner(err instanceof Error ? err.message : 'Failed to generate skill quiz.');
+    } finally {
+      setIsBusy(false);
+    }
+  };
+
+  const handleRecordQuizAttempt = async (attempt: QuizAttempt, markWeakSkill: boolean) => {
+    if (!session) return;
+    try {
+      assertSliceWritable('learn');
+      const nextWeak = markWeakSkill
+        ? Array.from(new Set([attempt.skill, ...learnState.weakSkills])).slice(0, 12)
+        : learnState.weakSkills.filter((s) => s !== attempt.skill);
+      const nextLearn: LearnState = {
+        quizAttempts: [attempt, ...learnState.quizAttempts].slice(0, 25),
+        weakSkills: nextWeak,
+        updatedAt: new Date().toISOString(),
+      };
+      await saveLearnState(session.uid, session.mode, nextLearn);
+      setLearnState(nextLearn);
+      setStatusNotice(`Saved ${attempt.skill} diagnostic score (${String(attempt.scorePct)}%).`);
+    } catch (err) {
+      setErrorBanner(err instanceof Error ? err.message : 'Failed to save learning quiz score.');
+    }
+  };
+
+  const handleRequestGroundedResources = async (skill: string) => {
+    if (!session || !profile) return;
+    setIsBusy(true);
+    setErrorBanner(null);
+    try {
+      const res = await fetchLearnResources(
+        { skill, targetCareer: profile.targetCareer },
+        session.getIdToken,
+      );
+      setLastMetrics(res.metrics);
+      setResourcesSession(res);
+    } catch (err) {
+      setErrorBanner(err instanceof Error ? err.message : 'Failed to fetch grounded resources.');
+    } finally {
+      setIsBusy(false);
+    }
+  };
+
+  // --- Block 5 Opportunity Radar Handlers ---
+  const handleDiscoverOpportunities = async (category: OpportunityCategory) => {
+    if (!session || !profile) return;
+    setIsBusy(true);
+    setErrorBanner(null);
+    try {
+      const res = await discoverOpportunities(
+        { category, targetCareer: profile.targetCareer, branch: profile.branch },
+        session.getIdToken,
+      );
+      setLastMetrics(res.metrics);
+      setLatestDiscovery(res);
+    } catch (err) {
+      setErrorBanner(err instanceof Error ? err.message : 'Opportunity discovery failed.');
+    } finally {
+      setIsBusy(false);
+    }
+  };
+
+  const handleSaveOpportunity = async (item: SavedOpportunity) => {
+    if (!session) return;
+    try {
+      assertSliceWritable('opportunities');
+      const nextState: OpportunitiesState = {
+        items: [item, ...opportunitiesState.items.filter((i) => i.url !== item.url)].slice(0, 30),
+        updatedAt: new Date().toISOString(),
+      };
+      await saveOpportunitiesState(session.uid, session.mode, nextState);
+      setOpportunitiesState(nextState);
+      setStatusNotice(`Saved opportunity: ${item.title}`);
+    } catch (err) {
+      setErrorBanner(err instanceof Error ? err.message : 'Failed to save opportunity.');
+    }
+  };
+
+  const handleUpdateOpportunityStatus = async (
+    id: string,
+    status: SavedOpportunity['status'],
+  ) => {
+    if (!session) return;
+    try {
+      assertSliceWritable('opportunities');
+      const nextState: OpportunitiesState = {
+        items: opportunitiesState.items.map((i) => (i.id === id ? { ...i, status } : i)),
+        updatedAt: new Date().toISOString(),
+      };
+      await saveOpportunitiesState(session.uid, session.mode, nextState);
+      setOpportunitiesState(nextState);
+    } catch (err) {
+      setErrorBanner(err instanceof Error ? err.message : 'Failed to update opportunity status.');
+    }
+  };
+
+  const handleDeleteOpportunity = async (id: string) => {
+    if (!session) return;
+    try {
+      assertSliceWritable('opportunities');
+      const nextState: OpportunitiesState = {
+        items: opportunitiesState.items.filter((i) => i.id !== id),
+        updatedAt: new Date().toISOString(),
+      };
+      await saveOpportunitiesState(session.uid, session.mode, nextState);
+      setOpportunitiesState(nextState);
+    } catch (err) {
+      setErrorBanner(err instanceof Error ? err.message : 'Failed to remove opportunity.');
+    }
+  };
+
+  // --- Block 6 Professional Identity Handlers ---
+  const handleAnalyzeResume = async (resumeText: string) => {
+    if (!session || !profile) return;
+    setIsBusy(true);
+    setErrorBanner(null);
+    try {
+      assertSliceWritable('identity');
+      const res = await analyzeResumeIdentity(
+        {
+          resumeText,
+          targetCareer: profile.targetCareer,
+          currentSkills: profile.currentSkills.map((s) => s.name),
+          missingSkills,
+        },
+        session.getIdToken,
+      );
+      setLastMetrics(res.metrics);
+      const nextIdentity: IdentityState = {
+        ...identityState,
+        resumeAnalysis: res,
+        updatedAt: new Date().toISOString(),
+      };
+      await saveIdentityState(session.uid, session.mode, nextIdentity);
+      setIdentityState(nextIdentity);
+      setStatusNotice('Completed heuristic resume & LinkedIn identity audit.');
+    } catch (err) {
+      setErrorBanner(err instanceof Error ? err.message : 'Resume analysis failed.');
+    } finally {
+      setIsBusy(false);
+    }
+  };
+
+  const handleGenerateInterviewQuestions = async () => {
+    if (!session || !profile) return;
+    setIsBusy(true);
+    setErrorBanner(null);
+    try {
+      assertSliceWritable('identity');
+      const res = await generateInterviewQuestions(
+        { targetCareer: profile.targetCareer, missingSkills },
+        session.getIdToken,
+      );
+      setLastMetrics(res.metrics);
+      const nextIdentity: IdentityState = {
+        ...identityState,
+        interviewQuestions: res.questions,
+        updatedAt: new Date().toISOString(),
+      };
+      await saveIdentityState(session.uid, session.mode, nextIdentity);
+      setIdentityState(nextIdentity);
+    } catch (err) {
+      setErrorBanner(err instanceof Error ? err.message : 'Failed to generate interview questions.');
+    } finally {
+      setIsBusy(false);
+    }
+  };
+
+  const handleEvaluateInterviewAnswer = async (question: string, studentAnswer: string) => {
+    if (!session || !profile) return;
+    setIsBusy(true);
+    setErrorBanner(null);
+    try {
+      assertSliceWritable('identity');
+      const res = await evaluateInterviewAnswer(
+        { targetCareer: profile.targetCareer, question, studentAnswer },
+        session.getIdToken,
+      );
+      setLastMetrics(res.feedback.metrics);
+      const nextIdentity: IdentityState = {
+        ...identityState,
+        interviewFeedbacks: [res.feedback, ...identityState.interviewFeedbacks].slice(0, 10),
+        updatedAt: new Date().toISOString(),
+      };
+      await saveIdentityState(session.uid, session.mode, nextIdentity);
+      setIdentityState(nextIdentity);
+      setStatusNotice('Evaluated mock interview response.');
+    } catch (err) {
+      setErrorBanner(err instanceof Error ? err.message : 'Interview evaluation failed.');
+    } finally {
+      setIsBusy(false);
+    }
+  };
+
+  // --- Block 7 Internship & Job Handlers ---
+  const handleAnalyzeJob = async (payload: {
+    roleTitle: string;
+    companyOrOrg: string;
+    jobDescription: string;
+    postingUrl?: string;
+  }) => {
+    if (!session || !profile) return;
+    setIsBusy(true);
+    setErrorBanner(null);
+    try {
+      assertSliceWritable('jobs');
+      const res = await analyzeJobDescription(
+        { ...payload, profile: toProfileInput(profile) },
+        session.getIdToken,
+      );
+      setLastMetrics(res.metrics);
+      const nextJobs: JobsState = {
+        ...jobsState,
+        lastAnalysis: res,
+        updatedAt: new Date().toISOString(),
+      };
+      await saveJobsState(session.uid, session.mode, nextJobs);
+      setJobsState(nextJobs);
+      setStatusNotice('Analyzed job description & generated preparation plan.');
+    } catch (err) {
+      setErrorBanner(err instanceof Error ? err.message : 'Job description analysis failed.');
+    } finally {
+      setIsBusy(false);
+    }
+  };
+
+  const handleSaveApplication = async (app: TrackedApplication) => {
+    if (!session) return;
+    try {
+      assertSliceWritable('jobs');
+      const nextJobs: JobsState = {
+        ...jobsState,
+        applications: [app, ...jobsState.applications].slice(0, 30),
+        updatedAt: new Date().toISOString(),
+      };
+      await saveJobsState(session.uid, session.mode, nextJobs);
+      setJobsState(nextJobs);
+      setStatusNotice(`Tracking application: ${app.roleTitle} at ${app.companyOrOrg}`);
+    } catch (err) {
+      setErrorBanner(err instanceof Error ? err.message : 'Failed to save application.');
+    }
+  };
+
+  const handleUpdateApplicationStatus = async (id: string, status: ApplicationStatus) => {
+    if (!session) return;
+    try {
+      assertSliceWritable('jobs');
+      const nextJobs: JobsState = {
+        ...jobsState,
+        applications: jobsState.applications.map((a) =>
+          a.id === id ? { ...a, status, updatedAt: new Date().toISOString() } : a,
+        ),
+        updatedAt: new Date().toISOString(),
+      };
+      await saveJobsState(session.uid, session.mode, nextJobs);
+      setJobsState(nextJobs);
+    } catch (err) {
+      setErrorBanner(err instanceof Error ? err.message : 'Failed to update application status.');
+    }
+  };
+
+  const handleDeleteApplication = async (id: string) => {
+    if (!session) return;
+    try {
+      assertSliceWritable('jobs');
+      const nextJobs: JobsState = {
+        ...jobsState,
+        applications: jobsState.applications.filter((a) => a.id !== id),
+        updatedAt: new Date().toISOString(),
+      };
+      await saveJobsState(session.uid, session.mode, nextJobs);
+      setJobsState(nextJobs);
+    } catch (err) {
+      setErrorBanner(err instanceof Error ? err.message : 'Failed to delete application.');
     }
   };
 
@@ -752,20 +1203,12 @@ export function App() {
     [profile, roadmap, projects],
   );
 
-  if (isInitializing) {
+  if (!isInitializing && !session) {
     return (
-      <div className="min-h-screen bg-[#090A0D] text-[#EDF0F5] flex items-center justify-center p-6">
-        <div className="flex items-center gap-3 font-mono-tech text-sm text-[#A6B0C0]">
-          <Loader2 className="h-5 w-5 animate-spin text-[#E04F67]" aria-hidden="true" />
-          Initializing NEXUS AI Autonomous Session…
-        </div>
-      </div>
-    );
-  }
-
-  if (!session) {
-    return (
-      <div className="min-h-screen bg-[#090A0D] text-[#EDF0F5] flex items-center justify-center p-6">
+      <main
+        id="main-content"
+        className="min-h-screen bg-[#090A0D] text-[#EDF0F5] flex items-center justify-center p-6"
+      >
         <div
           role="alert"
           className="max-w-lg w-full rounded-xl border border-[#E04F67] bg-[#12141A] p-6 space-y-4"
@@ -786,7 +1229,7 @@ export function App() {
             Retry Session Connection
           </button>
         </div>
-      </div>
+      </main>
     );
   }
 
@@ -794,13 +1237,13 @@ export function App() {
     <AppShell
       activeTab={activeTab}
       onSelectTab={setActiveTab}
-      sessionMode={session.mode}
-      uid={session.uid}
+      sessionMode={session?.mode ?? 'firebase'}
+      uid={session?.uid ?? 'initializing'}
       health={health}
       lastMetrics={lastMetrics}
       hasProfile={Boolean(profile)}
     >
-      {blockedSlices.length > 0 && (
+      {blockedSlices.length > 0 && session && (
         <div
           role="alert"
           className="mb-5 p-3.5 rounded-lg border border-amber-500/70 bg-amber-950/30 text-xs sm:text-sm text-amber-100 flex flex-wrap items-center justify-between gap-3"
@@ -826,7 +1269,7 @@ export function App() {
                 })
                 .finally(() => setIsBusy(false));
             }}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-amber-600 hover:bg-amber-500 text-white text-xs font-medium"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-amber-300 hover:bg-amber-200 text-[#090A0D] text-xs font-semibold"
           >
             <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
             Retry Cloud Sync
@@ -887,7 +1330,11 @@ export function App() {
           roadmap={roadmap}
           projects={projects}
           liveTrends={liveTrends}
-          isBusy={isBusy}
+          learnAttemptsCount={learnState.quizAttempts.length}
+          savedOpportunitiesCount={opportunitiesState.items.length}
+          resumeScore={identityState.resumeAnalysis?.heuristicCompatibilityScore}
+          applicationsCount={jobsState.applications.length}
+          isBusy={isBusy || isInitializing}
           onNavigate={setActiveTab}
           onGenerateRoadmap={handleGenerateRoadmap}
           onToggleMissionStep={handleToggleMissionStep}
@@ -926,6 +1373,21 @@ export function App() {
             />
           )}
 
+          {activeTab === 'learn' && profile && (
+            <LearnUpskillModule
+              profile={profile}
+              roadmap={roadmap}
+              learnState={learnState}
+              practiceSession={practiceSession}
+              resourcesSession={resourcesSession}
+              isBusy={isBusy}
+              onToggleMissionStep={handleToggleMissionStep}
+              onRequestPractice={handleRequestPractice}
+              onRecordQuizAttempt={handleRecordQuizAttempt}
+              onRequestGroundedResources={handleRequestGroundedResources}
+            />
+          )}
+
           {activeTab === 'twin' && profile && (
             <CareerDigitalTwin
               profile={profile}
@@ -942,6 +1404,7 @@ export function App() {
                 setSimScenario(null);
                 setSimVerificationNotes(undefined);
               }}
+              onNavigate={setActiveTab}
             />
           )}
 
@@ -954,7 +1417,45 @@ export function App() {
               isBusy={isBusy}
               onGenerateProjects={handleGenerateProjects}
               onToggleMilestone={handleToggleProjectMilestone}
+              onSaveProjectEvidence={handleSaveProjectEvidence}
               onAnalyzeGitHub={handleAnalyzeGitHub}
+            />
+          )}
+
+          {activeTab === 'radar' && profile && (
+            <OpportunityRadarModule
+              profile={profile}
+              opportunitiesState={opportunitiesState}
+              latestDiscovery={latestDiscovery}
+              isBusy={isBusy}
+              onDiscover={handleDiscoverOpportunities}
+              onSaveOpportunity={handleSaveOpportunity}
+              onUpdateStatus={handleUpdateOpportunityStatus}
+              onDeleteOpportunity={handleDeleteOpportunity}
+            />
+          )}
+
+          {activeTab === 'identity' && profile && (
+            <ProfessionalIdentityModule
+              profile={profile}
+              identityState={identityState}
+              missingSkills={missingSkills}
+              isBusy={isBusy}
+              onAnalyzeResume={handleAnalyzeResume}
+              onGenerateInterviewQuestions={handleGenerateInterviewQuestions}
+              onEvaluateInterviewAnswer={handleEvaluateInterviewAnswer}
+            />
+          )}
+
+          {activeTab === 'jobs' && profile && (
+            <InternshipJobModule
+              profile={profile}
+              jobsState={jobsState}
+              isBusy={isBusy}
+              onAnalyzeJob={handleAnalyzeJob}
+              onSaveApplication={handleSaveApplication}
+              onUpdateApplicationStatus={handleUpdateApplicationStatus}
+              onDeleteApplication={handleDeleteApplication}
             />
           )}
 
@@ -963,6 +1464,13 @@ export function App() {
               profile={profile}
               roadmap={roadmap}
               advice={agentAdvice}
+              connectedSummary={[
+                `Skills: ${String(profile.currentSkills.length)}`,
+                `Quizzes: ${String(learnState.quizAttempts.length)}`,
+                `Projects: ${String(projects.length)}`,
+                `Opportunities: ${String(opportunitiesState.items.length)}`,
+                `Applications: ${String(jobsState.applications.length)}`,
+              ]}
               isBusy={isBusy}
               onRequestAdvice={handleRequestAdvice}
               onRespondToChange={handleRespondToAgentChange}

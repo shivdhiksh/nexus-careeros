@@ -159,5 +159,9 @@ describe('Firestore Security Rules verification', () => {
     expect(rules).toContain('allow read, write: if false;');
     expect(rules).toContain('request.resource.data.keys().size() <= 30');
     expect(rules).toContain('keys().hasOnly(');
+    expect(rules).toContain('match /users/{userId}/learn/{docId}');
+    expect(rules).toContain('match /users/{userId}/opportunities/{docId}');
+    expect(rules).toContain('match /users/{userId}/identity/{docId}');
+    expect(rules).toContain('match /users/{userId}/applications/{docId}');
   });
 });

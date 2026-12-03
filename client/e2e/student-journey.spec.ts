@@ -76,14 +76,41 @@ test.describe('NEXUS AI Complete Student Journey & WCAG 2.2 AA Accessibility', (
     await expect(page.getByText(/1 \/ 1 nodes/i)).toBeVisible();
     await page.getByRole('button', { name: /Commit Revised Roadmap/i }).click();
 
-    // 6. Projects Intelligence: generate projects & toggle milestone
-    await page.getByRole('button', { name: /Projects & GitHub/i }).click();
+    // 6. Build & Showcase: generate projects & attach portfolio evidence
+    await page.getByRole('button', { name: /Build & Showcase/i }).click();
     await page.getByRole('button', { name: /Generate Project Blueprints/i }).click();
     await expect(
       page.getByRole('heading', { name: /Distributed API Rate Limiter/i }),
     ).toBeVisible();
 
-    // 7. AI Career Agent: request weekly guidance & accept proposed roadmap patch
+    // 7. Block 3: Learn & Upskill quiz & grounded resources
+    await page.getByRole('button', { name: /Learn & Upskill/i }).click();
+    await page.getByRole('button', { name: /Start Skill Quiz/i }).click();
+    await expect(page.getByText(/Diagnostic Assessment:/i)).toBeVisible();
+
+    // 8. Block 5: Opportunity Radar grounded discovery
+    await page.getByRole('button', { name: /Opportunity Radar/i }).click();
+    await page.getByRole('button', { name: /Discover via Search Grounding/i }).click();
+    await expect(page.getByText(/Google Summer of Code Official Portal/i)).toBeVisible();
+
+    // 9. Block 6: Professional Identity resume alignment & Axe check
+    await page.getByRole('button', { name: /Identity & Interview/i }).click();
+    await page
+      .getByLabel(/Paste Resume Text/i)
+      .fill('Built scalable Express TypeScript APIs with PostgreSQL indexing, Zod validation, and Playwright E2E tests.');
+    await page.getByRole('button', { name: /Analyze Resume & Identity Alignment/i }).click();
+    await expect(page.getByText(/76 \/ 100/i)).toBeVisible();
+
+    // 10. Block 7: Internships & Jobs JD analysis
+    await page.getByRole('button', { name: /Internships & Jobs/i }).click();
+    await page.getByLabel(/Company \/ Organization/i).fill('CloudScale Labs');
+    await page
+      .getByLabel(/Real Job Description Text/i)
+      .fill('Hiring Backend Engineering Intern proficient in Node.js, REST APIs, PostgreSQL indexing, and Docker deployment.');
+    await page.getByRole('button', { name: /Analyze JD & Preparation Plan/i }).click();
+    await expect(page.getByText(/74% Heuristic Match/i)).toBeVisible();
+
+    // 11. Block 8: AI Career Agent across all 8 blocks & accept roadmap patch
     await page.getByRole('button', { name: /AI Career Agent/i }).click();
     await page.getByRole('button', { name: /Generate Weekly Plan & Proposals/i }).click();
     await expect(page.getByText(/Weekly Strategic Guidance/i)).toBeVisible();

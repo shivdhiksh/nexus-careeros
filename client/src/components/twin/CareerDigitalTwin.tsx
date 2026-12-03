@@ -7,6 +7,9 @@ import {
   type ProjectBlueprint,
   type StudentProfile,
 } from '@nexus/shared';
+import type { ActiveTabId } from '../layout/AppShell';
+
+type TwinPresetId = 'custom' | 'exams' | 'career_switch' | 'skill_boost' | 'internship_prep';
 
 interface CareerDigitalTwinProps {
   profile: StudentProfile;
@@ -19,6 +22,7 @@ interface CareerDigitalTwinProps {
   onSimulate: (scenario: DigitalTwinScenarioInput, useNemotron: boolean) => Promise<void>;
   onCommitSimulation: () => Promise<void>;
   onDiscardSimulation: () => void;
+  onNavigate?: (tab: ActiveTabId) => void;
 }
 
 export function CareerDigitalTwin({
@@ -32,11 +36,14 @@ export function CareerDigitalTwin({
   onSimulate,
   onCommitSimulation,
   onDiscardSimulation,
+  onNavigate,
 }: CareerDigitalTwinProps) {
   const [weeklyHours, setWeeklyHours] = useState(profile.weeklyHoursAvailable);
   const [targetCareer, setTargetCareer] = useState(profile.targetCareer);
   const [targetDate, setTargetDate] = useState(profile.targetCompletionDate ?? '');
   const [constraintsText, setConstraintsText] = useState(profile.constraints.join(', '));
+  const [simulatedAddedSkills, setSimulatedAddedSkills] = useState<string[]>([]);
+  const [presetMode, setPresetMode] = useState<TwinPresetId>('custom');
   const [useNemotron, setUseNemotron] = useState(false);
   const [twinError, setTwinError] = useState<string | null>(null);
 
@@ -85,6 +92,7 @@ export function CareerDigitalTwin({
           ...profile,
           weeklyHoursAvailable: activeSimScenario.weeklyHoursAvailable,
           targetCareer: activeSimScenario.targetCareer.trim() || profile.targetCareer,
+          currentSkills: activeSimScenario.currentSkills,
           requiredSkillsForTarget: careerChanged ? [] : profile.requiredSkillsForTarget,
           constraints: activeSimScenario.constraints,
         };
@@ -97,12 +105,21 @@ export function CareerDigitalTwin({
       })()
     : null;
 
+  const expectedSkillsKey = [
+    ...profile.currentSkills.map((s) => `${s.name}:${s.level}`),
+    ...simulatedAddedSkills.map((name) => `${name}:intermediate`),
+  ].join('|');
+  const scenarioSkillsKey = simulatedScenario
+    ? simulatedScenario.currentSkills.map((s) => `${s.name}:${s.level}`).join('|')
+    : '';
+
   const hasUncommittedEdits = Boolean(
     simulatedScenario &&
       (weeklyHours !== simulatedScenario.weeklyHoursAvailable ||
         targetCareer.trim() !== simulatedScenario.targetCareer ||
         targetDate !== (simulatedScenario.targetCompletionDate ?? '') ||
-        parsedConstraints.join('|') !== simulatedScenario.constraints.join('|')),
+        parsedConstraints.join('|') !== simulatedScenario.constraints.join('|') ||
+        expectedSkillsKey !== scenarioSkillsKey),
   );
 
   const simulatedReadiness =
@@ -139,9 +156,107 @@ export function CareerDigitalTwin({
           Interactive What-If Career Simulator
         </h1>
         <p className="text-sm text-[#A6B0C0] mt-1">
-          Adjust weekly hours, target career, academic constraints, or target deadline to preview
-          timeline shifts and roadmap changes while preserving 100% of completed work.
+          Adjust weekly hours, academic exam crunch, career transitions, newly acquired skills, or
+          internship preparation sprints to compare timeline shifts while preserving 100% of
+          completed milestones.
         </p>
+
+        {/* Quick Scenario Presets */}
+        <div className="mt-4 flex flex-wrap gap-2">
+          {[
+            {
+              id: 'exams' as const,
+              label: 'Academic Exams (-50% hrs)',
+              apply: () => {
+                setPresetMode('exams');
+                setWeeklyHours(Math.max(4, Math.round(profile.weeklyHoursAvailable / 2)));
+                setConstraintsText(
+                  [...profile.constraints, 'End-semester exam preparation buffer'].join(', '),
+                );
+              },
+            },
+            {
+              id: 'internship_prep' as const,
+              label: 'Internship Prep Sprint',
+              apply: () => {
+                setPresetMode('internship_prep');
+                setWeeklyHours(Math.min(40, Math.max(16, profile.weeklyHoursAvailable + 6)));
+                setConstraintsText(
+                  [...profile.constraints, 'Prioritize DSA, JD gaps & mock interviews'].join(', '),
+                );
+              },
+            },
+            {
+              id: 'career_switch' as const,
+              label: 'Career Switch Track',
+              apply: () => {
+                setPresetMode('career_switch');
+                const altRole =
+                  profile.careerRecommendations.find((r) => r.role !== profile.targetCareer)?.role ??
+                  'Cloud & DevOps Reliability Engineer';
+                setTargetCareer(altRole);
+              },
+            },
+            {
+              id: 'skill_boost' as const,
+              label: 'Acquire Missing Skill',
+              apply: () => {
+                setPresetMode('skill_boost');
+                const topGap = baselineReadiness.skillGaps[0]?.skill;
+                if (topGap && !simulatedAddedSkills.includes(topGap)) {
+                  setSimulatedAddedSkills((prev) => [...prev, topGap]);
+                }
+              },
+            },
+          ].map((preset) => (
+            <button
+              key={preset.id}
+              type="button"
+              onClick={preset.apply}
+              className={`px-3 py-1.5 rounded-lg border text-xs transition-colors ${
+                presetMode === preset.id
+                  ? 'bg-[#9E1B32]/25 border-[#E04F67] text-[#EDF0F5]'
+                  : 'bg-[#090A0D] border-[#2A2F3D] text-[#A6B0C0] hover:text-[#EDF0F5]'
+              }`}
+            >
+              {preset.label}
+            </button>
+          ))}
+        </div>
+
+        {baselineReadiness.skillGaps.length > 0 && (
+          <div className="mt-4 pt-3 border-t border-[#2A2F3D]/70">
+            <span className="block text-xs text-[#A6B0C0] mb-1.5">
+              Simulate Newly Acquired Skills (toggle gap skills to preview impact)
+            </span>
+            <div className="flex flex-wrap gap-1.5">
+              {baselineReadiness.skillGaps.slice(0, 6).map((gap) => {
+                const active = simulatedAddedSkills.includes(gap.skill);
+                return (
+                  <button
+                    key={gap.skill}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() =>
+                      setSimulatedAddedSkills((prev) =>
+                        prev.includes(gap.skill)
+                          ? prev.filter((s) => s !== gap.skill)
+                          : [...prev, gap.skill],
+                      )
+                    }
+                    className={`text-xs px-2.5 py-1 rounded border ${
+                      active
+                        ? 'bg-emerald-950/40 border-emerald-500/70 text-emerald-200'
+                        : 'bg-[#090A0D] border-[#2A2F3D] text-[#A6B0C0]'
+                    }`}
+                  >
+                    {active ? `+ Acquired: ${gap.skill}` : `+ ${gap.skill}`}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
 
         <div className="mt-5 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
           <div>
@@ -232,16 +347,23 @@ export function CareerDigitalTwin({
                 return;
               }
               setTwinError(null);
+              const mergedSkills = [
+                ...profile.currentSkills,
+                ...simulatedAddedSkills
+                  .filter(
+                    (name) =>
+                      !profile.currentSkills.some(
+                        (s) => s.name.toLowerCase() === name.toLowerCase(),
+                      ),
+                  )
+                  .map((name) => ({ name, level: 'intermediate' as const })),
+              ];
               void onSimulate(
                 {
                   weeklyHoursAvailable: weeklyHours,
                   targetCareer: cleanCareer,
-                  currentSkills: profile.currentSkills,
-                  constraints: constraintsText
-                    .split(',')
-                    .map((s) => s.trim())
-                    .filter(Boolean)
-                    .slice(0, 12),
+                  currentSkills: mergedSkills,
+                  constraints: parsedConstraints,
                   ...(targetDate ? { targetCompletionDate: targetDate } : {}),
                 },
                 useNemotron,
@@ -312,13 +434,22 @@ export function CareerDigitalTwin({
           )}
 
           {/* Metric Deltas */}
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
             <div className="p-4 rounded-lg bg-[#090A0D] border border-[#2A2F3D]">
               <div className="text-xs text-[#A6B0C0]">Estimated Completion Timeline</div>
               <div className="mt-1 flex items-center gap-2 font-mono-tech text-lg text-[#EDF0F5]">
                 <span>{originalWeeks} wks</span>
                 <ArrowRight className="h-4 w-4 text-[#E04F67]" aria-hidden="true" />
                 <span className="text-[#FF99AA]">{simWeeks} wks</span>
+              </div>
+            </div>
+
+            <div className="p-4 rounded-lg bg-[#090A0D] border border-[#2A2F3D]">
+              <div className="text-xs text-[#A6B0C0]">Remaining Learning Hours</div>
+              <div className="mt-1 flex items-center gap-2 font-mono-tech text-lg text-[#EDF0F5]">
+                <span>{originalRemainingHours}h</span>
+                <ArrowRight className="h-4 w-4 text-[#E04F67]" aria-hidden="true" />
+                <span className="text-[#FF99AA]">{simRemainingHours}h</span>
               </div>
             </div>
 
@@ -339,6 +470,33 @@ export function CareerDigitalTwin({
               </div>
             </div>
           </div>
+
+          {onNavigate && (
+            <div className="flex flex-wrap items-center gap-2 pt-1">
+              <span className="text-xs text-[#A6B0C0]">Connect outcomes to:</span>
+              <button
+                type="button"
+                onClick={() => onNavigate('learn')}
+                className="px-2.5 py-1 rounded bg-[#090A0D] border border-[#2A2F3D] hover:border-[#E04F67] text-xs text-[#EDF0F5]"
+              >
+                Practice Gap Quizzes
+              </button>
+              <button
+                type="button"
+                onClick={() => onNavigate('projects')}
+                className="px-2.5 py-1 rounded bg-[#090A0D] border border-[#2A2F3D] hover:border-[#E04F67] text-xs text-[#EDF0F5]"
+              >
+                Refresh Projects
+              </button>
+              <button
+                type="button"
+                onClick={() => onNavigate('agent')}
+                className="px-2.5 py-1 rounded bg-[#090A0D] border border-[#2A2F3D] hover:border-[#E04F67] text-xs text-[#EDF0F5]"
+              >
+                Review with AI Career Agent
+              </button>
+            </div>
+          )}
 
           {/* Side-by-side node lists */}
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
