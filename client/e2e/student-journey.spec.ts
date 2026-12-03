@@ -22,6 +22,14 @@ test.describe('NEXUS AI Complete Student Journey & WCAG 2.2 AA Accessibility', (
     const nav = page.getByRole('navigation', { name: 'Career OS modules' });
     await expect(nav).toBeVisible();
 
+    // Keyboard Tab traversal reaches skip link and module navigation buttons from document start
+    await page.keyboard.press('Tab');
+    await expect(page.getByRole('link', { name: /Skip to main content/i })).toBeFocused();
+    await page.keyboard.press('Tab');
+    await expect(nav.getByRole('button', { name: 'Command Center' })).toBeFocused();
+    await page.keyboard.press('Tab');
+    await expect(nav.getByRole('button', { name: 'AI Discovery' })).toBeFocused();
+
     // No horizontal overflow on the navbar or document at desktop viewport
     const overflowCheck = await page.evaluate(() => {
       const navEl = document.querySelector('nav[aria-label="Career OS modules"]');

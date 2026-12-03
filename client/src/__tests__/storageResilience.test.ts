@@ -7,6 +7,8 @@ vi.mock('../lib/firebase', () => ({
 }));
 
 import {
+  enqueueSliceWrite,
+  getPendingWriteQueueSize,
   loadUserWorkspace,
   mergeConcurrentRoadmaps,
   stripUndefinedDeep,
@@ -53,6 +55,26 @@ function sampleRoadmap(overrides: Partial<AdaptiveRoadmap> = {}): AdaptiveRoadma
     updatedAt: '2026-12-03T10:00:00.000Z',
     ...overrides,
   };
+}
+
+interface ProcessEmitterLike {
+  on(event: 'unhandledRejection', listener: (reason: unknown) => void): void;
+  off(event: 'unhandledRejection', listener: (reason: unknown) => void): void;
+}
+
+function getProcessEmitter(): ProcessEmitterLike | null {
+  if (!('process' in globalThis)) return null;
+  const candidate = (globalThis as { process?: unknown }).process;
+  if (
+    typeof candidate === 'object' &&
+    candidate !== null &&
+    'on' in candidate &&
+    'off' in candidate &&
+    typeof (candidate as { on?: unknown }).on === 'function'
+  ) {
+    return candidate as ProcessEmitterLike;
+  }
+  return null;
 }
 
 describe('Phase 0 Firestore Serialization & Concurrency Resilience', () => {
@@ -124,5 +146,56 @@ describe('Phase 0 Firestore Serialization & Concurrency Resilience', () => {
     ]);
     expect(res.state.profile).toBeNull();
     expect(res.state.roadmap).toBeNull();
+  });
+
+  it('QUALITY-01: serializes concurrent writes, cleans up settled queue entries, and leaks zero unhandled rejections on failure', async () => {
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown) => {
+      unhandled.push(reason);
+    };
+    const proc = getProcessEmitter();
+    proc?.on('unhandledRejection', onUnhandled);
+
+    try {
+      const order: string[] = [];
+      let releaseFirst!: () => void;
+      const firstGate = new Promise<void>((resolve) => {
+        releaseFirst = resolve;
+      });
+
+      const first = enqueueSliceWrite('u-queue:roadmap', async () => {
+        order.push('first-start');
+        await firstGate;
+        order.push('first-end');
+        return 'ok-1';
+      });
+      const second = enqueueSliceWrite('u-queue:roadmap', async () => {
+        order.push('second-run');
+        return 'ok-2';
+      });
+
+      expect(getPendingWriteQueueSize()).toBe(1);
+      releaseFirst();
+      await expect(Promise.all([first, second])).resolves.toEqual(['ok-1', 'ok-2']);
+      await Promise.resolve();
+      expect(order).toEqual(['first-start', 'first-end', 'second-run']);
+      expect(getPendingWriteQueueSize()).toBe(0);
+
+      // Caught failure must neither retain map entry nor fire unhandledRejection, and recovery succeeds
+      const failing = enqueueSliceWrite('u-queue:roadmap', async () => {
+        throw new Error('simulated network write failure');
+      });
+      await expect(failing).rejects.toThrow('simulated network write failure');
+      await new Promise((r) => setTimeout(r, 15));
+      expect(getPendingWriteQueueSize()).toBe(0);
+      expect(unhandled).toEqual([]);
+
+      const recovered = enqueueSliceWrite('u-queue:roadmap', async () => 'recovered-ok');
+      await expect(recovered).resolves.toBe('recovered-ok');
+      await Promise.resolve();
+      expect(getPendingWriteQueueSize()).toBe(0);
+    } finally {
+      proc?.off('unhandledRejection', onUnhandled);
+    }
   });
 });

@@ -28,9 +28,9 @@ const USE_EXTENDED_FIRESTORE =
 
 function isPermissionDeniedError(err: unknown): boolean {
   if (!(err instanceof Error)) return false;
-  const withCode = err as Error & { code?: unknown };
+  const code = 'code' in err ? (err as { code?: unknown }).code : undefined;
   return (
-    withCode.code === 'permission-denied' ||
+    code === 'permission-denied' ||
     err.message.includes('Missing or insufficient permissions')
   );
 }
@@ -85,20 +85,32 @@ export function stripUndefinedDeep<T>(value: T): T {
   return value;
 }
 
-const sliceWriteQueues = new Map<string, Promise<unknown>>();
+const sliceWriteQueues = new Map<string, Promise<void>>();
 
-function enqueueSliceWrite<T>(key: string, task: () => Promise<T>): Promise<T> {
+/**
+ * Serializes asynchronous writes per `(uid, slice)` key while guaranteeing:
+ * 1) Settled queue entries are deleted once no newer write is queued.
+ * 2) Rejected writes propagate solely to the awaiting caller without triggering
+ *    unhandled rejections on internal queue-cleanup chains.
+ * 3) Subsequent queued writes recover cleanly even if a prior write rejected.
+ */
+export function enqueueSliceWrite<T>(key: string, task: () => Promise<T>): Promise<T> {
   const previous = sliceWriteQueues.get(key) ?? Promise.resolve();
-  const next = previous.catch(() => undefined).then(task);
-  sliceWriteQueues.set(
-    key,
-    next.finally(() => {
-      if (sliceWriteQueues.get(key) === next) {
+  const next = previous.then(task, task);
+  const cleanup = next
+    .catch(() => undefined)
+    .then(() => {
+      if (sliceWriteQueues.get(key) === cleanup) {
         sliceWriteQueues.delete(key);
       }
-    }),
-  );
+    });
+  sliceWriteQueues.set(key, cleanup);
   return next;
+}
+
+/** Reports active pending slice write queue count for memory-leak and cleanup verification. */
+export function getPendingWriteQueueSize(): number {
+  return sliceWriteQueues.size;
 }
 
 /**
@@ -177,9 +189,48 @@ export function writeLocalSlice(uid: string, slice: string, value: unknown): voi
       JSON.stringify(stripUndefinedDeep(value)),
     );
   } catch {
-    // Ignore storage quota errors gracefully
+    // Ignore storage quota errors gracefully.
   }
 }
+
+interface SnapshotLike {
+  exists(): boolean;
+  data(): unknown;
+}
+
+function parseSettledDoc<T>(
+  settled: PromiseSettledResult<SnapshotLike> | undefined,
+  slice: WorkspaceSlice,
+  schema: z.ZodType<T>,
+  corruptedSlices: WorkspaceSlice[],
+  fallback: T | null = null,
+): T | null {
+  if (settled?.status !== 'fulfilled' || !settled.value.exists()) {
+    return fallback;
+  }
+  const parsed = schema.safeParse(settled.value.data());
+  if (parsed.success) return parsed.data;
+  corruptedSlices.push(slice);
+  return fallback;
+}
+
+function collectRejectedSlices(
+  settledList: ReadonlyArray<PromiseSettledResult<unknown>>,
+  slices: ReadonlyArray<WorkspaceSlice>,
+  failedSlices: WorkspaceSlice[],
+  ignorePermissionDenied = false,
+): void {
+  settledList.forEach((result, idx) => {
+    if (result.status !== 'rejected') return;
+    if (ignorePermissionDenied && isPermissionDeniedError(result.reason)) return;
+    const slice = slices[idx];
+    if (slice) failedSlices.push(slice);
+  });
+}
+
+const CORE_SLICES: WorkspaceSlice[] = ['profile', 'roadmap', 'projects', 'agent', 'github'];
+const EXTENDED_SLICES: WorkspaceSlice[] = ['learn', 'opportunities', 'identity', 'jobs'];
+const PROJECTS_DOC_SCHEMA = z.object({ items: z.array(ProjectBlueprintSchema) });
 
 export async function loadUserWorkspace(
   uid: string,
@@ -217,7 +268,9 @@ export async function loadUserWorkspace(
         identityState: null,
         jobsState: null,
       },
-      failedSlices: ['profile', 'roadmap', 'projects', 'agent', 'github'],
+      failedSlices: USE_EXTENDED_FIRESTORE
+        ? [...CORE_SLICES, ...EXTENDED_SLICES]
+        : [...CORE_SLICES],
       corruptedSlices: [],
     };
   }
@@ -243,110 +296,91 @@ export async function loadUserWorkspace(
     : Promise.resolve(null);
 
   const [coreSettled, extendedSettled] = await Promise.all([corePromise, extendedPromise]);
-
-  const [profileRes, roadmapRes, projectsRes, agentRes, githubRes] = coreSettled;
-  const coreSlices: WorkspaceSlice[] = ['profile', 'roadmap', 'projects', 'agent', 'github'];
   const failedSlices: WorkspaceSlice[] = [];
   const corruptedSlices: WorkspaceSlice[] = [];
 
-  coreSettled.forEach((result, idx) => {
-    if (result.status === 'rejected') {
-      const slice = coreSlices[idx];
-      if (slice) failedSlices.push(slice);
-    }
-  });
+  collectRejectedSlices(coreSettled, CORE_SLICES, failedSlices);
 
   const localAptitude = readLocalSlice(uid, 'aptitude', AptitudeProfileSchema);
-
-  let profile: StudentProfile | null = null;
-  if (profileRes.status === 'fulfilled' && profileRes.value.exists()) {
-    const parsed = StudentProfileSchema.safeParse(profileRes.value.data());
-    if (parsed.success) {
-      profile = {
-        ...parsed.data,
-        ...(parsed.data.aptitudeProfile
+  const rawProfile = parseSettledDoc(
+    coreSettled[0],
+    'profile',
+    StudentProfileSchema,
+    corruptedSlices,
+  );
+  const profile: StudentProfile | null = rawProfile
+    ? {
+        ...rawProfile,
+        ...(rawProfile.aptitudeProfile
           ? {}
           : localAptitude
             ? { aptitudeProfile: localAptitude }
             : {}),
-      };
-    } else corruptedSlices.push('profile');
-  }
+      }
+    : null;
 
-  let roadmap: AdaptiveRoadmap | null = null;
-  if (roadmapRes.status === 'fulfilled' && roadmapRes.value.exists()) {
-    const parsed = AdaptiveRoadmapSchema.safeParse(roadmapRes.value.data());
-    if (parsed.success) roadmap = parsed.data;
-    else corruptedSlices.push('roadmap');
-  }
-
-  let projects: ProjectBlueprint[] = [];
-  if (projectsRes.status === 'fulfilled' && projectsRes.value.exists()) {
-    const parsed = z.object({ items: z.array(ProjectBlueprintSchema) }).safeParse(projectsRes.value.data());
-    if (parsed.success) projects = parsed.data.items;
-    else corruptedSlices.push('projects');
-  }
-
-  let agentAdvice: AgentAdviceSession | null = null;
-  if (agentRes.status === 'fulfilled' && agentRes.value.exists()) {
-    const parsed = AgentAdviceSessionSchema.safeParse(agentRes.value.data());
-    if (parsed.success) agentAdvice = parsed.data;
-    else corruptedSlices.push('agent');
-  }
-
-  let githubAnalysis: GitHubPortfolioAnalysis | null = null;
-  if (githubRes.status === 'fulfilled' && githubRes.value.exists()) {
-    const parsed = GitHubPortfolioAnalysisSchema.safeParse(githubRes.value.data());
-    if (parsed.success) githubAnalysis = parsed.data;
-    else corruptedSlices.push('github');
-  }
-
-  let learnState: LearnState | null = readLocalSlice(uid, 'learn', LearnStateSchema);
-  let opportunitiesState: OpportunitiesState | null = readLocalSlice(
-    uid,
-    'opportunities',
-    OpportunitiesStateSchema,
+  const roadmap = parseSettledDoc(coreSettled[1], 'roadmap', AdaptiveRoadmapSchema, corruptedSlices);
+  const projectsDoc = parseSettledDoc(
+    coreSettled[2],
+    'projects',
+    PROJECTS_DOC_SCHEMA,
+    corruptedSlices,
   );
-  let identityState: IdentityState | null = readLocalSlice(uid, 'identity', IdentityStateSchema);
-  let jobsState: JobsState | null = readLocalSlice(uid, 'jobs', JobsStateSchema);
+  const agentAdvice = parseSettledDoc(
+    coreSettled[3],
+    'agent',
+    AgentAdviceSessionSchema,
+    corruptedSlices,
+  );
+  const githubAnalysis = parseSettledDoc(
+    coreSettled[4],
+    'github',
+    GitHubPortfolioAnalysisSchema,
+    corruptedSlices,
+  );
+
+  let learnState = readLocalSlice(uid, 'learn', LearnStateSchema);
+  let opportunitiesState = readLocalSlice(uid, 'opportunities', OpportunitiesStateSchema);
+  let identityState = readLocalSlice(uid, 'identity', IdentityStateSchema);
+  let jobsState = readLocalSlice(uid, 'jobs', JobsStateSchema);
 
   if (extendedSettled) {
-    const extOrder: WorkspaceSlice[] = ['learn', 'opportunities', 'identity', 'jobs'];
-    extendedSettled.forEach((result, idx) => {
-      if (result.status === 'rejected' && !isPermissionDeniedError(result.reason)) {
-        const slice = extOrder[idx];
-        if (slice) failedSlices.push(slice);
-      }
-    });
-
-    const [learnRes, opportunitiesRes, identityRes, jobsRes] = extendedSettled;
-    if (learnRes.status === 'fulfilled' && learnRes.value.exists()) {
-      const parsed = LearnStateSchema.safeParse(learnRes.value.data());
-      if (parsed.success) learnState = parsed.data;
-      else corruptedSlices.push('learn');
-    }
-    if (opportunitiesRes.status === 'fulfilled' && opportunitiesRes.value.exists()) {
-      const parsed = OpportunitiesStateSchema.safeParse(opportunitiesRes.value.data());
-      if (parsed.success) opportunitiesState = parsed.data;
-      else corruptedSlices.push('opportunities');
-    }
-    if (identityRes.status === 'fulfilled' && identityRes.value.exists()) {
-      const parsed = IdentityStateSchema.safeParse(identityRes.value.data());
-      if (parsed.success) identityState = parsed.data;
-      else corruptedSlices.push('identity');
-    }
-    if (jobsRes.status === 'fulfilled' && jobsRes.value.exists()) {
-      const parsed = JobsStateSchema.safeParse(jobsRes.value.data());
-      if (parsed.success) jobsState = parsed.data;
-      else corruptedSlices.push('jobs');
-    }
+    collectRejectedSlices(extendedSettled, EXTENDED_SLICES, failedSlices, true);
+    learnState = parseSettledDoc(
+      extendedSettled[0],
+      'learn',
+      LearnStateSchema,
+      corruptedSlices,
+      learnState,
+    );
+    opportunitiesState = parseSettledDoc(
+      extendedSettled[1],
+      'opportunities',
+      OpportunitiesStateSchema,
+      corruptedSlices,
+      opportunitiesState,
+    );
+    identityState = parseSettledDoc(
+      extendedSettled[2],
+      'identity',
+      IdentityStateSchema,
+      corruptedSlices,
+      identityState,
+    );
+    jobsState = parseSettledDoc(
+      extendedSettled[3],
+      'jobs',
+      JobsStateSchema,
+      corruptedSlices,
+      jobsState,
+    );
   }
 
   return {
     state: {
       profile,
       roadmap,
-      projects,
+      projects: projectsDoc?.items ?? [],
       agentAdvice,
       githubAnalysis,
       learnState,
@@ -430,57 +464,27 @@ export async function saveActiveRoadmap(
   });
 }
 
-export async function saveProjects(
-  uid: string,
-  mode: 'firebase' | 'local-session',
-  projects: ProjectBlueprint[],
-): Promise<void> {
-  const valid = stripUndefinedDeep(z.array(ProjectBlueprintSchema).parse(projects));
-  return enqueueSliceWrite(`${uid}:projects`, async () => {
-    if (mode === 'firebase') {
+async function persistCoreDocSlice<T>(params: {
+  uid: string;
+  mode: 'firebase' | 'local-session';
+  slice: 'projects' | 'agent' | 'github';
+  collectionName: 'projects' | 'agent' | 'github';
+  docId: 'recommended' | 'latest';
+  schema: z.ZodType<T>;
+  value: T;
+  toCloudPayload?: (valid: T) => unknown;
+}): Promise<void> {
+  const valid = stripUndefinedDeep(params.schema.parse(params.value));
+  return enqueueSliceWrite(`${params.uid}:${params.slice}`, async () => {
+    if (params.mode === 'firebase') {
       const clients = await getFirebaseClients();
       if (clients) {
         const { doc, setDoc } = await import('firebase/firestore/lite');
-        await setDoc(doc(clients.db, 'users', uid, 'projects', 'recommended'), { items: valid });
+        const payload = params.toCloudPayload ? params.toCloudPayload(valid) : valid;
+        await setDoc(doc(clients.db, 'users', params.uid, params.collectionName, params.docId), payload);
       }
     }
-    writeLocalSlice(uid, 'projects', valid);
-  });
-}
-
-export async function saveAgentAdvice(
-  uid: string,
-  mode: 'firebase' | 'local-session',
-  advice: AgentAdviceSession,
-): Promise<void> {
-  const valid = stripUndefinedDeep(AgentAdviceSessionSchema.parse(advice));
-  return enqueueSliceWrite(`${uid}:agent`, async () => {
-    if (mode === 'firebase') {
-      const clients = await getFirebaseClients();
-      if (clients) {
-        const { doc, setDoc } = await import('firebase/firestore/lite');
-        await setDoc(doc(clients.db, 'users', uid, 'agent', 'latest'), valid);
-      }
-    }
-    writeLocalSlice(uid, 'agent', valid);
-  });
-}
-
-export async function saveGitHubAnalysis(
-  uid: string,
-  mode: 'firebase' | 'local-session',
-  analysis: GitHubPortfolioAnalysis,
-): Promise<void> {
-  const valid = stripUndefinedDeep(GitHubPortfolioAnalysisSchema.parse(analysis));
-  return enqueueSliceWrite(`${uid}:github`, async () => {
-    if (mode === 'firebase') {
-      const clients = await getFirebaseClients();
-      if (clients) {
-        const { doc, setDoc } = await import('firebase/firestore/lite');
-        await setDoc(doc(clients.db, 'users', uid, 'github', 'latest'), valid);
-      }
-    }
-    writeLocalSlice(uid, 'github', valid);
+    writeLocalSlice(params.uid, params.slice, valid);
   });
 }
 
@@ -507,58 +511,133 @@ async function writeExtendedCloudSlice(
   }
 }
 
-export async function saveLearnState(
+async function persistExtendedSlice<T>(params: {
+  uid: string;
+  mode: 'firebase' | 'local-session';
+  localSlice: 'learn' | 'opportunities' | 'identity' | 'jobs';
+  collectionName: 'learn' | 'opportunities' | 'identity' | 'applications';
+  docId: 'state' | 'tracked' | 'latest';
+  schema: z.ZodType<T>;
+  state: T;
+}): Promise<void> {
+  const valid = stripUndefinedDeep(params.schema.parse(params.state));
+  return enqueueSliceWrite(`${params.uid}:${params.localSlice}`, async () => {
+    if (params.mode === 'firebase') {
+      await writeExtendedCloudSlice(params.uid, params.collectionName, params.docId, valid);
+    }
+    writeLocalSlice(params.uid, params.localSlice, valid);
+  });
+}
+
+export function saveProjects(
+  uid: string,
+  mode: 'firebase' | 'local-session',
+  projects: ProjectBlueprint[],
+): Promise<void> {
+  return persistCoreDocSlice({
+    uid,
+    mode,
+    slice: 'projects',
+    collectionName: 'projects',
+    docId: 'recommended',
+    schema: z.array(ProjectBlueprintSchema),
+    value: projects,
+    toCloudPayload: (items) => ({ items }),
+  });
+}
+
+export function saveAgentAdvice(
+  uid: string,
+  mode: 'firebase' | 'local-session',
+  advice: AgentAdviceSession,
+): Promise<void> {
+  return persistCoreDocSlice({
+    uid,
+    mode,
+    slice: 'agent',
+    collectionName: 'agent',
+    docId: 'latest',
+    schema: AgentAdviceSessionSchema,
+    value: advice,
+  });
+}
+
+export function saveGitHubAnalysis(
+  uid: string,
+  mode: 'firebase' | 'local-session',
+  analysis: GitHubPortfolioAnalysis,
+): Promise<void> {
+  return persistCoreDocSlice({
+    uid,
+    mode,
+    slice: 'github',
+    collectionName: 'github',
+    docId: 'latest',
+    schema: GitHubPortfolioAnalysisSchema,
+    value: analysis,
+  });
+}
+
+export function saveLearnState(
   uid: string,
   mode: 'firebase' | 'local-session',
   state: LearnState,
 ): Promise<void> {
-  const valid = stripUndefinedDeep(LearnStateSchema.parse(state));
-  return enqueueSliceWrite(`${uid}:learn`, async () => {
-    if (mode === 'firebase') {
-      await writeExtendedCloudSlice(uid, 'learn', 'state', valid);
-    }
-    writeLocalSlice(uid, 'learn', valid);
+  return persistExtendedSlice({
+    uid,
+    mode,
+    localSlice: 'learn',
+    collectionName: 'learn',
+    docId: 'state',
+    schema: LearnStateSchema,
+    state,
   });
 }
 
-export async function saveOpportunitiesState(
+export function saveOpportunitiesState(
   uid: string,
   mode: 'firebase' | 'local-session',
   state: OpportunitiesState,
 ): Promise<void> {
-  const valid = stripUndefinedDeep(OpportunitiesStateSchema.parse(state));
-  return enqueueSliceWrite(`${uid}:opportunities`, async () => {
-    if (mode === 'firebase') {
-      await writeExtendedCloudSlice(uid, 'opportunities', 'tracked', valid);
-    }
-    writeLocalSlice(uid, 'opportunities', valid);
+  return persistExtendedSlice({
+    uid,
+    mode,
+    localSlice: 'opportunities',
+    collectionName: 'opportunities',
+    docId: 'tracked',
+    schema: OpportunitiesStateSchema,
+    state,
   });
 }
 
-export async function saveIdentityState(
+export function saveIdentityState(
   uid: string,
   mode: 'firebase' | 'local-session',
   state: IdentityState,
 ): Promise<void> {
-  const valid = stripUndefinedDeep(IdentityStateSchema.parse(state));
-  return enqueueSliceWrite(`${uid}:identity`, async () => {
-    if (mode === 'firebase') {
-      await writeExtendedCloudSlice(uid, 'identity', 'latest', valid);
-    }
-    writeLocalSlice(uid, 'identity', valid);
+  return persistExtendedSlice({
+    uid,
+    mode,
+    localSlice: 'identity',
+    collectionName: 'identity',
+    docId: 'latest',
+    schema: IdentityStateSchema,
+    state,
   });
 }
 
-export async function saveJobsState(
+export function saveJobsState(
   uid: string,
   mode: 'firebase' | 'local-session',
   state: JobsState,
 ): Promise<void> {
-  const valid = stripUndefinedDeep(JobsStateSchema.parse(state));
-  return enqueueSliceWrite(`${uid}:jobs`, async () => {
-    if (mode === 'firebase') {
-      await writeExtendedCloudSlice(uid, 'applications', 'tracked', valid);
-    }
-    writeLocalSlice(uid, 'jobs', valid);
+  return persistExtendedSlice({
+    uid,
+    mode,
+    localSlice: 'jobs',
+    collectionName: 'applications',
+    docId: 'tracked',
+    schema: JobsStateSchema,
+    state,
   });
 }

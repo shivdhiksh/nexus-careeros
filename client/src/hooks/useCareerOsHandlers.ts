@@ -283,7 +283,7 @@ export function useCareerOsHandlers(
       );
       setLastMetrics(res.metrics);
       await persistProfile(updatedProfile);
-      await persistRoadmap(res.roadmap);
+      await persistRoadmap(res.roadmap, roadmap.updatedAt);
       setStatusNotice(
         `Roadmap recalculated (${String(res.adaptationRecord.preservedCompletedCount)} completed milestones preserved).`,
       );
@@ -472,7 +472,8 @@ export function useCareerOsHandlers(
     changeId: string,
     decision: 'accepted' | 'rejected',
   ) => {
-    if (!session || !agentAdvice || !roadmap) return;
+    const currentRoadmap = roadmapRef.current;
+    if (!session || !agentAdvice || !currentRoadmap) return;
     await runGuardedAction(async () => {
       const targetChange = agentAdvice.proposedChanges.find((c) => c.id === changeId);
       const updatedAdvice: AgentAdviceSession = {
@@ -484,12 +485,12 @@ export function useCareerOsHandlers(
 
       if (decision === 'accepted' && targetChange) {
         const nextRoadmap = applyAgentProposalToRoadmap({
-          roadmap,
+          roadmap: currentRoadmap,
           targetCareer: profile?.targetCareer ?? 'Core Skill',
           changeId,
           targetChange,
         });
-        await persistRoadmap(nextRoadmap, roadmap.updatedAt);
+        await persistRoadmap(nextRoadmap, currentRoadmap.updatedAt);
         await persistTypedSlice({
           slice: 'agent',
           nextState: updatedAdvice,
