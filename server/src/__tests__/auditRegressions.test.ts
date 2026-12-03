@@ -323,7 +323,7 @@ describe('Audit Bug Report Regressions (B-01, H-01..H-03, M-07, M-08, L-01)', ()
         userPrompt: 'usr',
         schema: z.object({ ok: z.boolean() }),
       }),
-    ).rejects.toMatchObject({ status: 503, code: 'AI_CONCURRENCY_LIMIT' });
+    ).rejects.toMatchObject({ statusCode: 503, code: 'AI_CONCURRENCY_LIMIT' });
 
     expect(store.load()?.dayCount ?? 0).toBe(dayCountBefore);
 

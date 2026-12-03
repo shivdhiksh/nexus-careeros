@@ -354,6 +354,9 @@ export class HybridAIProvider implements AIProvider {
               },
             };
           } catch (err) {
+            if (!this.isGeminiConfigured()) {
+              throw err;
+            }
             console.warn(
               `[AI-FALLBACK] op=${req.operation} Nemotron->Gemini reason=${redactSensitiveText(err instanceof Error ? err.message : 'failed')}`,
             );
