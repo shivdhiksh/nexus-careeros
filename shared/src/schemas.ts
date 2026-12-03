@@ -19,12 +19,7 @@ export type EngineeringBranch = z.infer<typeof EngineeringBranchSchema>;
 export const SkillLevelSchema = z.enum(['beginner', 'intermediate', 'advanced']);
 export type SkillLevel = z.infer<typeof SkillLevelSchema>;
 
-export const RoadmapNodeStatusSchema = z.enum([
-  'locked',
-  'available',
-  'in_progress',
-  'completed',
-]);
+export const RoadmapNodeStatusSchema = z.enum(['locked', 'available', 'in_progress', 'completed']);
 export type RoadmapNodeStatus = z.infer<typeof RoadmapNodeStatusSchema>;
 
 export const RoadmapHorizonSchema = z.enum(['30_day', '90_day']);
@@ -207,7 +202,11 @@ export const ProjectBlueprintSchema = z.object({
     readmeChecklist: z.array(z.string().trim().min(1).max(160)).min(2).max(8),
     deploymentTarget: z.string().trim().min(2).max(120),
   }),
-  evidenceUrl: z.url().regex(/^https:\/\//i).max(300).optional(),
+  evidenceUrl: z
+    .url()
+    .regex(/^https:\/\//i)
+    .max(300)
+    .optional(),
   evidenceNote: z.string().trim().max(240).optional(),
 });
 export type ProjectBlueprint = z.infer<typeof ProjectBlueprintSchema>;
@@ -284,7 +283,10 @@ export type LiveCareerIntelligence = z.infer<typeof LiveCareerIntelligenceSchema
 
 export const GitHubRepoSummarySchema = z.object({
   name: z.string().max(120),
-  url: z.url().regex(/^https:\/\//i).max(300),
+  url: z
+    .url()
+    .regex(/^https:\/\//i)
+    .max(300),
   description: z.string().max(300),
   primaryLanguage: z.string().max(60).nullable(),
   stars: z.number().int().nonnegative(),
@@ -296,10 +298,15 @@ export type GitHubRepoSummary = z.infer<typeof GitHubRepoSummarySchema>;
 
 export const GitHubPortfolioAnalysisSchema = z.object({
   username: z.string().min(1).max(39),
-  profileUrl: z.url().regex(/^https:\/\//i).max(300),
+  profileUrl: z
+    .url()
+    .regex(/^https:\/\//i)
+    .max(300),
   analyzedAt: z.string().min(1).max(60),
   publicRepoCount: z.number().int().nonnegative(),
-  topLanguages: z.array(z.object({ language: z.string(), count: z.number().int().positive() })).max(10),
+  topLanguages: z
+    .array(z.object({ language: z.string(), count: z.number().int().positive() }))
+    .max(10),
   documentationScore: z.number().min(0).max(100),
   observedRepos: z.array(GitHubRepoSummarySchema).max(12),
   roadmapConnections: z.array(z.string().max(260)).max(6),
@@ -461,7 +468,10 @@ export type OpportunityDiscoverRequest = z.infer<typeof OpportunityDiscoverReque
 
 export const DiscoveredOpportunityLeadSchema = z.object({
   title: z.string().trim().min(2).max(160),
-  url: z.url().regex(/^https?:\/\//i).max(500),
+  url: z
+    .url()
+    .regex(/^https?:\/\//i)
+    .max(500),
   eligibilityNote: z.string().trim().min(5).max(280),
   retrievedAt: z.string().min(1).max(60),
 });
@@ -481,7 +491,10 @@ export const SavedOpportunitySchema = z.object({
   id: z.string().min(1).max(80),
   title: z.string().trim().min(2).max(160),
   category: OpportunityCategorySchema,
-  url: z.url().regex(/^https?:\/\//i).max(500),
+  url: z
+    .url()
+    .regex(/^https?:\/\//i)
+    .max(500),
   retrievedAt: z.string().min(1).max(60),
   deadline: z.string().trim().max(40).optional(),
   eligibility: z.string().trim().max(280),
@@ -565,7 +578,11 @@ export const JobAnalyzeRequestSchema = z.object({
   roleTitle: z.string().trim().min(2).max(140),
   companyOrOrg: z.string().trim().min(1).max(140),
   jobDescription: z.string().trim().min(50).max(8000),
-  postingUrl: z.url().regex(/^https?:\/\//i).max(500).optional(),
+  postingUrl: z
+    .url()
+    .regex(/^https?:\/\//i)
+    .max(500)
+    .optional(),
   profile: StudentProfileInputSchema,
 });
 export type JobAnalyzeRequest = z.infer<typeof JobAnalyzeRequestSchema>;
@@ -600,7 +617,11 @@ export const TrackedApplicationSchema = z.object({
   id: z.string().min(1).max(80),
   roleTitle: z.string().trim().min(2).max(140),
   companyOrOrg: z.string().trim().min(1).max(140),
-  postingUrl: z.url().regex(/^https?:\/\//i).max(500).optional(),
+  postingUrl: z
+    .url()
+    .regex(/^https?:\/\//i)
+    .max(500)
+    .optional(),
   status: ApplicationStatusSchema,
   deadline: z.string().trim().max(40).optional(),
   heuristicMatchScore: z.number().min(0).max(100).optional(),

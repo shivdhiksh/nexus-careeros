@@ -82,7 +82,10 @@ export function CareerAgentPanel({
 
         <form onSubmit={handleSubmit} className="space-y-3">
           <div>
-            <label htmlFor="agent-prompt" className="block text-xs font-medium text-[#A6B0C0] mb-1.5">
+            <label
+              htmlFor="agent-prompt"
+              className="block text-xs font-medium text-[#A6B0C0] mb-1.5"
+            >
               Ask Your Career Agent or Request Weekly Check-In
             </label>
             <textarea
@@ -163,8 +166,7 @@ export function CareerAgentPanel({
                   <div className="text-sm font-semibold text-[#EDF0F5]">{act.title}</div>
                   <p className="text-xs text-[#A6B0C0]">{act.whyNow}</p>
                   <div className="font-mono-tech text-[11px] text-[#FF99AA] inline-flex items-center gap-1">
-                    <Clock className="h-3 w-3" aria-hidden="true" />
-                    ~{act.estimatedMinutes} mins
+                    <Clock className="h-3 w-3" aria-hidden="true" />~{act.estimatedMinutes} mins
                   </div>
                 </div>
               ))}

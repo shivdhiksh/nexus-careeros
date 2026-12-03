@@ -21,12 +21,7 @@ export function redactSensitiveText(input: string): string {
     .slice(0, 320);
 }
 
-export function errorHandler(
-  err: unknown,
-  req: Request,
-  res: Response,
-  _next: NextFunction,
-): void {
+export function errorHandler(err: unknown, req: Request, res: Response, _next: NextFunction): void {
   const requestId = randomUUID().slice(0, 8);
 
   if (err instanceof AppHttpError) {

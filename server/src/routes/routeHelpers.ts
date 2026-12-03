@@ -16,11 +16,7 @@ function hasMetricsObject(value: unknown): value is { metrics: Record<string, un
  * Checks a user-scoped cache entry and immediately sends a normalized `cacheHit: true` response.
  * Returns `true` when the cache satisfied the request.
  */
-export function respondIfCached(
-  cache: UserScopedCache,
-  cacheKey: string,
-  res: Response,
-): boolean {
+export function respondIfCached(cache: UserScopedCache, cacheKey: string, res: Response): boolean {
   const cached = cache.get(cacheKey);
   if (!hasMetricsObject(cached)) return false;
 

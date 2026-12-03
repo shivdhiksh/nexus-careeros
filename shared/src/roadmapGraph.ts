@@ -120,7 +120,10 @@ function recomputeNodeLocks(nodes: RoadmapNode[]): void {
   }
 }
 
-function topologicalSortNodes(nodes: RoadmapNode[], byId: Map<string, RoadmapNode>): RoadmapNode[] {
+function buildDependencyIndex(nodes: RoadmapNode[]): {
+  inDegree: Map<string, number>;
+  dependents: Map<string, string[]>;
+} {
   const inDegree = new Map<string, number>();
   const dependents = new Map<string, string[]>();
 
@@ -132,7 +135,26 @@ function topologicalSortNodes(nodes: RoadmapNode[], byId: Map<string, RoadmapNod
       dependents.set(dep, list);
     }
   }
+  return { inDegree, dependents };
+}
 
+function enqueueReadyChildren(
+  childIds: string[],
+  inDegree: Map<string, number>,
+  byId: Map<string, RoadmapNode>,
+  ready: RoadmapNode[],
+): void {
+  for (const childId of childIds) {
+    const nextDeg = (inDegree.get(childId) ?? 1) - 1;
+    inDegree.set(childId, nextDeg);
+    if (nextDeg !== 0) continue;
+    const child = byId.get(childId);
+    if (child) ready.push(child);
+  }
+}
+
+function topologicalSortNodes(nodes: RoadmapNode[], byId: Map<string, RoadmapNode>): RoadmapNode[] {
+  const { inDegree, dependents } = buildDependencyIndex(nodes);
   const ready: RoadmapNode[] = nodes.filter((n) => (inDegree.get(n.id) ?? 0) === 0);
   const sortedNodes: RoadmapNode[] = [];
 
@@ -141,15 +163,7 @@ function topologicalSortNodes(nodes: RoadmapNode[], byId: Map<string, RoadmapNod
     const current = ready.shift();
     if (!current) break;
     sortedNodes.push(current);
-
-    for (const childId of dependents.get(current.id) ?? []) {
-      const nextDeg = (inDegree.get(childId) ?? 1) - 1;
-      inDegree.set(childId, nextDeg);
-      if (nextDeg === 0) {
-        const child = byId.get(childId);
-        if (child) ready.push(child);
-      }
-    }
+    enqueueReadyChildren(dependents.get(current.id) ?? [], inDegree, byId, ready);
   }
 
   return sortedNodes.length === nodes.length ? sortedNodes : nodes;
@@ -215,7 +229,10 @@ export function sanitizeUntrustedText(raw: string, maxLen = 280): string {
 
   return withoutControls
     .replace(/[<>]/g, '')
-    .replace(/(ignore\s+(all\s+)?previous\s+instructions|system\s*:|assistant\s*:|\[INST\]|###)/gi, '[filtered]')
+    .replace(
+      /(ignore\s+(all\s+)?previous\s+instructions|system\s*:|assistant\s*:|\[INST\]|###)/gi,
+      '[filtered]',
+    )
     .replace(/\s+/g, ' ')
     .trim()
     .slice(0, maxLen);
@@ -228,7 +245,10 @@ export function sanitizeUntrustedText(raw: string, maxLen = 280): string {
 export function sanitizePiiForAI(raw: string, maxLen = 6000): string {
   const scrubbed = raw
     .replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, '[REDACTED_EMAIL]')
-    .replace(/(?:\+?\d{1,3}[-.\s]?)?(?:\(?\d{3,5}\)?[-.\s]?)?\d{5}[-.\s]?\d{5}\b/g, '[REDACTED_PHONE]')
+    .replace(
+      /(?:\+?\d{1,3}[-.\s]?)?(?:\(?\d{3,5}\)?[-.\s]?)?\d{5}[-.\s]?\d{5}\b/g,
+      '[REDACTED_PHONE]',
+    )
     .replace(/\b\d{4}[\s-]?\d{4}[\s-]?\d{4}\b/g, '[REDACTED_ID]')
     .replace(/\b[A-Z]{5}\d{4}[A-Z]\b/g, '[REDACTED_PAN]');
   return sanitizeUntrustedText(scrubbed, maxLen);

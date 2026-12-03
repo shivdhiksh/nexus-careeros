@@ -25,42 +25,54 @@ let cachedAuth: Auth | null = null;
 let cachedDb: Firestore | null = null;
 let emulatorsConnected = false;
 
+async function initializeFirebaseInstances(): Promise<{
+  app: FirebaseApp;
+  auth: Auth;
+  db: Firestore;
+}> {
+  const [
+    { initializeApp, getApps },
+    { connectAuthEmulator, getAuth },
+    { connectFirestoreEmulator, getFirestore },
+  ] = await Promise.all([
+    import('firebase/app'),
+    import('firebase/auth'),
+    import('firebase/firestore/lite'),
+  ]);
+
+  const activeConfig =
+    useEmulator && !firebaseConfig.apiKey
+      ? {
+          apiKey: 'demo-emulator-key',
+          authDomain: 'demo-nexus.firebaseapp.com',
+          projectId: firebaseConfig.projectId || 'demo-nexus',
+        }
+      : firebaseConfig;
+
+  const app = getApps()[0] ?? initializeApp(activeConfig);
+  const auth = getAuth(app);
+  const db = getFirestore(app);
+  if (useEmulator && !emulatorsConnected) {
+    connectAuthEmulator(auth, 'http://127.0.0.1:9099', { disableWarnings: true });
+    connectFirestoreEmulator(db, '127.0.0.1', 8081);
+    emulatorsConnected = true;
+  }
+  return { app, auth, db };
+}
+
+/** Lazily initializes and caches the browser Firebase App, Auth, and Firestore Lite clients. */
 export async function getFirebaseClients(): Promise<{
   app: FirebaseApp;
   auth: Auth;
   db: Firestore;
 } | null> {
   if (!isFirebaseClientConfigured) return null;
-
   if (!cachedApp) {
-    const [{ initializeApp, getApps }, { connectAuthEmulator, getAuth }, { connectFirestoreEmulator, getFirestore }] =
-      await Promise.all([
-        import('firebase/app'),
-        import('firebase/auth'),
-        import('firebase/firestore/lite'),
-      ]);
-
-    cachedApp =
-      getApps()[0] ??
-      initializeApp(
-        useEmulator && !firebaseConfig.apiKey
-          ? {
-              apiKey: 'demo-emulator-key',
-              authDomain: 'demo-nexus.firebaseapp.com',
-              projectId: firebaseConfig.projectId || 'demo-nexus',
-            }
-          : firebaseConfig,
-      );
-    cachedAuth = getAuth(cachedApp);
-    cachedDb = getFirestore(cachedApp);
-
-    if (useEmulator && !emulatorsConnected) {
-      connectAuthEmulator(cachedAuth, 'http://127.0.0.1:9099', { disableWarnings: true });
-      connectFirestoreEmulator(cachedDb, '127.0.0.1', 8081);
-      emulatorsConnected = true;
-    }
+    const initialized = await initializeFirebaseInstances();
+    cachedApp = initialized.app;
+    cachedAuth = initialized.auth;
+    cachedDb = initialized.db;
   }
-
   if (!cachedAuth || !cachedDb) return null;
   return { app: cachedApp, auth: cachedAuth, db: cachedDb };
 }

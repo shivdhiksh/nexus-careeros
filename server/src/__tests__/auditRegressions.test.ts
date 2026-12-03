@@ -27,11 +27,17 @@ const SAMPLE_PROFILE = {
 
 describe('Audit Bug Report Regressions (B-01, H-01..H-03, M-07, M-08, L-01)', () => {
   it('B-01 & M-08: classifies fallback failure as 502 (never 500) and redacts secrets in logs/responses', async () => {
-    const env = { ...loadEnv(), GEMINI_API_KEY: 'AIzaTestSecret123456', NVIDIA_API_KEY: 'nvapi-Secret654321' };
+    const env = {
+      ...loadEnv(),
+      GEMINI_API_KEY: 'AIzaTestSecret123456',
+      NVIDIA_API_KEY: 'nvapi-Secret654321',
+    };
     const provider = new HybridAIProvider(env, 2000, null);
-    const client = (provider as unknown as {
-      geminiClient: { models: { generateContent: () => Promise<unknown> } };
-    }).geminiClient;
+    const client = (
+      provider as unknown as {
+        geminiClient: { models: { generateContent: () => Promise<unknown> } };
+      }
+    ).geminiClient;
 
     vi.spyOn(client.models, 'generateContent').mockRejectedValue(
       new Error('Upstream failed using key AIzaFakeLeakSecret99999'),
@@ -67,9 +73,11 @@ describe('Audit Bug Report Regressions (B-01, H-01..H-03, M-07, M-08, L-01)', ()
       GEMINI_RPM_LIMIT: 5,
     };
     const provider = new HybridAIProvider(env, 2000, null);
-    const client = (provider as unknown as {
-      geminiClient: { models: { generateContent: () => Promise<unknown> } };
-    }).geminiClient;
+    const client = (
+      provider as unknown as {
+        geminiClient: { models: { generateContent: () => Promise<unknown> } };
+      }
+    ).geminiClient;
 
     vi.spyOn(client.models, 'generateContent').mockResolvedValue({
       text: JSON.stringify({
@@ -182,8 +190,16 @@ describe('Audit Bug Report Regressions (B-01, H-01..H-03, M-07, M-08, L-01)', ()
           data: req.schema.parse({
             summary: '2028 backend outlook.',
             trends: [
-              { topic: 'WebAssembly', relevanceNote: 'Growing edge runtime', recommendedAction: 'Explore Wasm' },
-              { topic: 'Postgres', relevanceNote: 'Core relational engine', recommendedAction: 'Practice indexing' },
+              {
+                topic: 'WebAssembly',
+                relevanceNote: 'Growing edge runtime',
+                recommendedAction: 'Explore Wasm',
+              },
+              {
+                topic: 'Postgres',
+                relevanceNote: 'Core relational engine',
+                recommendedAction: 'Practice indexing',
+              },
             ],
           }),
           sources: [],
@@ -241,13 +257,12 @@ describe('Audit Bug Report Regressions (B-01, H-01..H-03, M-07, M-08, L-01)', ()
     const env = { ...loadEnv(), GEMINI_API_KEY: '', NVIDIA_API_KEY: 'nvapi-Secret654321' };
     const provider = new HybridAIProvider(env, 60, null);
 
-    vi.spyOn(globalThis, 'fetch').mockImplementation(
-      () =>
-        Promise.resolve({
-          ok: true,
-          status: 200,
-          text: () => new Promise<string>(() => undefined),
-        } as unknown as Response),
+    vi.spyOn(globalThis, 'fetch').mockImplementation(() =>
+      Promise.resolve({
+        ok: true,
+        status: 200,
+        text: () => new Promise<string>(() => undefined),
+      } as unknown as Response),
     );
 
     await expect(
@@ -263,10 +278,10 @@ describe('Audit Bug Report Regressions (B-01, H-01..H-03, M-07, M-08, L-01)', ()
 
     // Subsequent request should still be accepted (slot was released)
     vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
-      new Response(
-        JSON.stringify({ choices: [{ message: { content: '{"ok":true}' } }] }),
-        { status: 200, headers: { 'Content-Type': 'application/json' } },
-      ),
+      new Response(JSON.stringify({ choices: [{ message: { content: '{"ok":true}' } }] }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      }),
     );
     const recovered = await provider.generateStructured({
       uid: 'u1',
@@ -296,9 +311,11 @@ describe('Audit Bug Report Regressions (B-01, H-01..H-03, M-07, M-08, L-01)', ()
       releaseHold = r;
     });
 
-    const client = (provider as unknown as {
-      geminiClient: { models: { generateContent: () => Promise<unknown> } };
-    }).geminiClient;
+    const client = (
+      provider as unknown as {
+        geminiClient: { models: { generateContent: () => Promise<unknown> } };
+      }
+    ).geminiClient;
     vi.spyOn(client.models, 'generateContent').mockImplementation(async () => {
       await hold;
       return { text: '{"ok":true}' };
@@ -469,7 +486,11 @@ describe('Audit Bug Report Regressions (B-01, H-01..H-03, M-07, M-08, L-01)', ()
   });
 
   it('SUP-01: aborts oversized streaming NVIDIA responses incrementally before buffering full payload', async () => {
-    const env = { ...loadEnv(), GEMINI_API_KEY: 'AIzaTestSecret123456', NVIDIA_API_KEY: 'nvapi-Secret654321' };
+    const env = {
+      ...loadEnv(),
+      GEMINI_API_KEY: '',
+      NVIDIA_API_KEY: 'nvapi-Secret654321',
+    };
     const provider = new HybridAIProvider(env, 5000, null);
     let cancelCalls = 0;
     const chunk = new Uint8Array(64 * 1024).fill(97); // 64 KiB of 'a' per pull
@@ -513,9 +534,11 @@ describe('Audit Bug Report Regressions (B-01, H-01..H-03, M-07, M-08, L-01)', ()
       GEMINI_RPM_LIMIT: 10,
     };
     const provider = new HybridAIProvider(env, 120, store);
-    const client = (provider as unknown as {
-      geminiClient: { models: { generateContent: () => Promise<unknown> } };
-    }).geminiClient;
+    const client = (
+      provider as unknown as {
+        geminiClient: { models: { generateContent: () => Promise<unknown> } };
+      }
+    ).geminiClient;
 
     vi.spyOn(client.models, 'generateContent').mockImplementation(
       () => new Promise((resolve) => setTimeout(() => resolve({ text: '{"ok":true}' }), 400)),
@@ -526,9 +549,12 @@ describe('Audit Bug Report Regressions (B-01, H-01..H-03, M-07, M-08, L-01)', ()
           setTimeout(
             () =>
               resolve(
-                new Response(JSON.stringify({ choices: [{ message: { content: '{"ok":true}' } }] }), {
-                  status: 200,
-                }),
+                new Response(
+                  JSON.stringify({ choices: [{ message: { content: '{"ok":true}' } }] }),
+                  {
+                    status: 200,
+                  },
+                ),
               ),
             400,
           ),
@@ -558,16 +584,20 @@ describe('Audit Bug Report Regressions (B-01, H-01..H-03, M-07, M-08, L-01)', ()
       NVIDIA_API_KEY: 'nvapi-Secret654321',
     };
     const provider = new HybridAIProvider(env, 25_000, null);
-    const client = (provider as unknown as {
-      geminiClient: { models: { generateContent: () => Promise<unknown> } };
-    }).geminiClient;
+    const client = (
+      provider as unknown as {
+        geminiClient: { models: { generateContent: () => Promise<unknown> } };
+      }
+    ).geminiClient;
 
-    vi.spyOn(client.models, 'generateContent').mockRejectedValue(new Error('429 Resource Exhausted'));
+    vi.spyOn(client.models, 'generateContent').mockRejectedValue(
+      new Error('429 Resource Exhausted'),
+    );
     vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
-      new Response(
-        JSON.stringify({ choices: [{ message: { content: '{"ok":true}' } }] }),
-        { status: 200, headers: { 'Content-Type': 'application/json' } },
-      ),
+      new Response(JSON.stringify({ choices: [{ message: { content: '{"ok":true}' } }] }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      }),
     );
 
     const res = await provider.generateStructured({

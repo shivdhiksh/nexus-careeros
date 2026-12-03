@@ -1,14 +1,5 @@
 import { useMemo, useState } from 'react';
-import {
-  BookOpen,
-  CheckCircle2,
-  Circle,
-  ExternalLink,
-  GraduationCap,
-  RefreshCw,
-  Search,
-  Sparkles,
-} from 'lucide-react';
+import { BookOpen, ExternalLink, GraduationCap, RefreshCw, Search, Sparkles } from 'lucide-react';
 import type {
   AdaptiveRoadmap,
   LearnPracticeResponse,
@@ -18,6 +9,7 @@ import type {
   SkillLevel,
   StudentProfile,
 } from '@nexus/shared';
+import { MissionStepsChecklist } from '../shared/MissionStepsChecklist';
 
 interface LearnUpskillModuleProps {
   profile: StudentProfile;
@@ -32,6 +24,192 @@ interface LearnUpskillModuleProps {
   onRequestGroundedResources: (skill: string) => Promise<void>;
 }
 
+function getOptionStateClass(isGraded: boolean, selected: boolean, correct: boolean): string {
+  if (isGraded) {
+    if (correct) return 'bg-emerald-950/40 border-emerald-500/70 text-emerald-200';
+    if (selected) return 'bg-[#9E1B32]/30 border-[#E04F67] text-[#FFD6DD]';
+    return 'bg-[#090A0D] border-[#2A2F3D] text-[#A6B0C0]';
+  }
+  return selected
+    ? 'bg-[#9E1B32]/25 border-[#E04F67] text-[#EDF0F5]'
+    : 'bg-[#090A0D] border-[#2A2F3D] text-[#A6B0C0]';
+}
+
+function DiagnosticQuizCard({
+  practiceSession,
+  answers,
+  submittedQuizSkill,
+  onSelectAnswer,
+  onSubmitQuiz,
+}: {
+  practiceSession: LearnPracticeResponse;
+  answers: Record<string, number>;
+  submittedQuizSkill: string | null;
+  onSelectAnswer: (qId: string, optIdx: number) => void;
+  onSubmitQuiz: () => Promise<void>;
+}) {
+  const isGraded = submittedQuizSkill === practiceSession.skill;
+  return (
+    <div className="p-4 rounded-xl bg-[#090A0D]/80 border border-[#2A2F3D] space-y-4">
+      <div className="flex items-center justify-between gap-2">
+        <h3 className="font-display text-base font-semibold text-[#EDF0F5]">
+          Diagnostic Assessment: {practiceSession.skill}
+        </h3>
+        <span className="font-mono-tech text-[11px] text-[#A6B0C0]">
+          {practiceSession.questions.length} questions
+        </span>
+      </div>
+
+      {practiceSession.questions.map((q, idx) => {
+        const picked = answers[q.id];
+        return (
+          <fieldset
+            key={q.id}
+            className="p-3.5 rounded-lg bg-[#12141A] border border-[#2A2F3D] space-y-2"
+          >
+            <legend className="text-sm font-medium text-[#EDF0F5] px-1">
+              {idx + 1}. {q.question}
+            </legend>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
+              {q.options.map((opt, optIdx) => {
+                const selected = picked === optIdx;
+                const correct = optIdx === q.correctIndex;
+                return (
+                  <button
+                    key={opt}
+                    type="button"
+                    onClick={() => onSelectAnswer(q.id, optIdx)}
+                    aria-pressed={selected}
+                    className={`text-left px-3 py-2 rounded-lg border text-xs transition-colors ${getOptionStateClass(isGraded, selected, correct)}`}
+                  >
+                    {opt}
+                  </button>
+                );
+              })}
+            </div>
+            {isGraded && (
+              <p className="text-xs text-[#A6B0C0] pt-1">
+                <strong className="text-[#EDF0F5]">Explanation:</strong> {q.explanation}
+              </p>
+            )}
+          </fieldset>
+        );
+      })}
+
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <p className="text-xs text-[#A6B0C0]">
+          <strong className="text-[#FF99AA]">Adaptive Revision Tip:</strong>{' '}
+          {practiceSession.revisionTip}
+        </p>
+        <button
+          type="button"
+          disabled={Object.keys(answers).length < practiceSession.questions.length || isGraded}
+          onClick={() => void onSubmitQuiz()}
+          className="px-4 py-2 rounded-lg bg-[#9E1B32] hover:bg-[#B81D3A] disabled:opacity-50 text-white text-xs font-medium"
+        >
+          {isGraded ? 'Score Saved to Weekly Summary' : 'Submit Quiz & Save Score'}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function GroundedResourcesCard({ resourcesSession }: { resourcesSession: LearnResourcesResponse }) {
+  return (
+    <div className="p-4 rounded-xl bg-[#090A0D]/80 border border-[#2A2F3D] space-y-3">
+      <div className="flex items-center gap-2">
+        <BookOpen className="h-4 w-4 text-[#E04F67]" aria-hidden="true" />
+        <h3 className="font-display text-base font-semibold text-[#EDF0F5]">
+          Verified Learning Resources: {resourcesSession.skill}
+        </h3>
+      </div>
+      <p className="text-xs sm:text-sm text-[#A6B0C0]">{resourcesSession.guidanceSummary}</p>
+      {resourcesSession.sources.length === 0 ? (
+        <p className="text-xs text-amber-200">
+          Google Search grounding returned zero external URL citations for this query.
+        </p>
+      ) : (
+        <ul className="space-y-2">
+          {resourcesSession.sources.map((src) => (
+            <li key={src.url}>
+              <a
+                href={src.url}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-1.5 text-xs text-[#FF99AA] hover:underline"
+              >
+                <ExternalLink className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span>{src.title}</span>
+                <span className="text-[#8E98AB]">
+                  (retrieved {new Date(src.retrievedAt).toLocaleDateString()})
+                </span>
+              </a>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+function LearnSummaryBanner({
+  nodes,
+  learnState,
+}: {
+  nodes: NonNullable<AdaptiveRoadmap['nodes']>;
+  learnState: LearnState;
+}) {
+  const completedSteps = nodes.reduce(
+    (sum, n) => sum + n.dailyMissionSteps.filter((s) => s.done).length,
+    0,
+  );
+  const totalSteps = nodes.reduce((sum, n) => sum + n.dailyMissionSteps.length, 0);
+  const attempts = learnState.quizAttempts;
+  const avgQuizScore =
+    attempts.length > 0
+      ? Math.round(attempts.reduce((sum, a) => sum + a.scorePct, 0) / attempts.length)
+      : null;
+
+  return (
+    <section className="rounded-xl border border-[#2A2F3D] bg-[#12141A] p-5 sm:p-6">
+      <span className="font-mono-tech text-xs uppercase tracking-widest text-[#E04F67]">
+        Block 03 · Learn & Upskill Intelligence
+      </span>
+      <h1 className="font-display text-2xl font-bold text-[#EDF0F5] mt-1">
+        Daily Missions, Skill Assessments & Grounded Resources
+      </h1>
+      <p className="text-sm text-[#A6B0C0] mt-1">
+        Execute daily learning missions synced with your roadmap, validate concepts with AI
+        diagnostic quizzes, and fetch genuine documentation via Google Search grounding.
+      </p>
+
+      <div className="mt-5 grid grid-cols-1 sm:grid-cols-3 gap-4">
+        <div className="p-4 rounded-lg bg-[#090A0D] border border-[#2A2F3D]">
+          <div className="text-xs text-[#A6B0C0]">Roadmap Mission Steps Completed</div>
+          <div className="font-mono-tech text-2xl font-semibold text-[#EDF0F5] mt-1">
+            {completedSteps} / {totalSteps}
+          </div>
+        </div>
+        <div className="p-4 rounded-lg bg-[#090A0D] border border-[#2A2F3D]">
+          <div className="text-xs text-[#A6B0C0]">Diagnostic Quiz Average</div>
+          <div className="font-mono-tech text-2xl font-semibold text-[#FF99AA] mt-1">
+            {avgQuizScore !== null ? `${String(avgQuizScore)}%` : 'No quizzes yet'}
+          </div>
+        </div>
+        <div className="p-4 rounded-lg bg-[#090A0D] border border-[#2A2F3D]">
+          <div className="text-xs text-[#A6B0C0]">Adaptive Revision Focus</div>
+          <div className="text-sm font-medium text-[#EDF0F5] mt-1.5">
+            {learnState.weakSkills.length > 0
+              ? learnState.weakSkills.slice(0, 3).join(', ')
+              : 'No flagged weak areas'}
+          </div>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+/** Block 03 workspace for daily mission execution, diagnostic quizzes, and grounded documentation. */
 export function LearnUpskillModule({
   profile,
   roadmap,
@@ -48,37 +226,21 @@ export function LearnUpskillModule({
     const names = new Set<string>([
       ...profile.requiredSkillsForTarget.map((s) => s.name),
       ...profile.currentSkills.map((s) => s.name),
-      ...(roadmap?.nodes.flatMap((n) => n.skillsTargeted) ?? []),
+      ...(roadmap ? roadmap.nodes.flatMap((n) => n.skillsTargeted) : []),
     ]);
     return Array.from(names).slice(0, 12);
   }, [profile.currentSkills, profile.requiredSkillsForTarget, roadmap]);
 
-  const [selectedSkill, setSelectedSkill] = useState<string>(
+  const [selectedSkill, setSelectedSkill] = useState(
     skillCandidates[0] ?? 'Data Structures & Algorithms',
   );
   const [selectedLevel, setSelectedLevel] = useState<SkillLevel>('beginner');
   const [answers, setAnswers] = useState<Record<string, number>>({});
   const [submittedQuizSkill, setSubmittedQuizSkill] = useState<string | null>(null);
 
-  const activeNodes = (roadmap?.nodes ?? []).filter(
-    (n) => n.status === 'available' || n.status === 'in_progress',
-  );
-  const completedSteps = (roadmap?.nodes ?? []).reduce(
-    (sum, n) => sum + n.dailyMissionSteps.filter((s) => s.done).length,
-    0,
-  );
-  const totalSteps = (roadmap?.nodes ?? []).reduce(
-    (sum, n) => sum + n.dailyMissionSteps.length,
-    0,
-  );
-
-  const avgQuizScore =
-    learnState.quizAttempts.length > 0
-      ? Math.round(
-          learnState.quizAttempts.reduce((sum, a) => sum + a.scorePct, 0) /
-            learnState.quizAttempts.length,
-        )
-      : null;
+  const nodes = roadmap ? roadmap.nodes : [];
+  const activeNodes = nodes.filter((n) => n.status === 'available' || n.status === 'in_progress');
+  const attempts = learnState.quizAttempts;
 
   const handleGradeQuiz = async () => {
     if (!practiceSession) return;
@@ -86,58 +248,25 @@ export function LearnUpskillModule({
       (q) => answers[q.id] === q.correctIndex,
     ).length;
     const scorePct = Math.round((correctCount / practiceSession.questions.length) * 100);
-    const attempt: QuizAttempt = {
-      id: `quiz-${String(Date.now())}`,
-      skill: practiceSession.skill,
-      scorePct,
-      correctCount,
-      totalQuestions: practiceSession.questions.length,
-      revisionNote: practiceSession.revisionTip,
-      completedAt: new Date().toISOString(),
-    };
     setSubmittedQuizSkill(practiceSession.skill);
-    await onRecordQuizAttempt(attempt, scorePct < 70);
+    await onRecordQuizAttempt(
+      {
+        id: `quiz-${String(Date.now())}`,
+        skill: practiceSession.skill,
+        scorePct,
+        correctCount,
+        totalQuestions: practiceSession.questions.length,
+        revisionNote: practiceSession.revisionTip,
+        completedAt: new Date().toISOString(),
+      },
+      scorePct < 70,
+    );
   };
 
   return (
     <div className="space-y-6">
-      <section className="rounded-xl border border-[#2A2F3D] bg-[#12141A] p-5 sm:p-6">
-        <span className="font-mono-tech text-xs uppercase tracking-widest text-[#E04F67]">
-          Block 03 · Learn & Upskill Intelligence
-        </span>
-        <h1 className="font-display text-2xl font-bold text-[#EDF0F5] mt-1">
-          Daily Missions, Skill Assessments & Grounded Resources
-        </h1>
-        <p className="text-sm text-[#A6B0C0] mt-1">
-          Execute daily learning missions synced with your roadmap, validate concepts with AI
-          diagnostic quizzes, and fetch genuine documentation via Google Search grounding.
-        </p>
+      <LearnSummaryBanner nodes={nodes} learnState={learnState} />
 
-        <div className="mt-5 grid grid-cols-1 sm:grid-cols-3 gap-4">
-          <div className="p-4 rounded-lg bg-[#090A0D] border border-[#2A2F3D]">
-            <div className="text-xs text-[#A6B0C0]">Roadmap Mission Steps Completed</div>
-            <div className="font-mono-tech text-2xl font-semibold text-[#EDF0F5] mt-1">
-              {completedSteps} / {totalSteps}
-            </div>
-          </div>
-          <div className="p-4 rounded-lg bg-[#090A0D] border border-[#2A2F3D]">
-            <div className="text-xs text-[#A6B0C0]">Diagnostic Quiz Average</div>
-            <div className="font-mono-tech text-2xl font-semibold text-[#FF99AA] mt-1">
-              {avgQuizScore !== null ? `${String(avgQuizScore)}%` : 'No quizzes yet'}
-            </div>
-          </div>
-          <div className="p-4 rounded-lg bg-[#090A0D] border border-[#2A2F3D]">
-            <div className="text-xs text-[#A6B0C0]">Adaptive Revision Focus</div>
-            <div className="text-sm font-medium text-[#EDF0F5] mt-1.5">
-              {learnState.weakSkills.length > 0
-                ? learnState.weakSkills.slice(0, 3).join(', ')
-                : 'No flagged weak areas'}
-            </div>
-          </div>
-        </div>
-      </section>
-
-      {/* Active Daily Learning Missions */}
       <section className="rounded-xl border border-[#2A2F3D] bg-[#12141A] p-5 sm:p-6">
         <div className="flex items-center gap-2 mb-4">
           <GraduationCap className="h-4 w-4 text-[#E04F67]" aria-hidden="true" />
@@ -166,39 +295,16 @@ export function LearnUpskillModule({
                   </span>
                 </div>
                 <h3 className="text-sm font-semibold text-[#EDF0F5]">{node.title}</h3>
-                <ul className="space-y-1.5">
-                  {node.dailyMissionSteps.map((step) => (
-                    <li key={step.id}>
-                      <button
-                        type="button"
-                        onClick={() => void onToggleMissionStep(node.id, step.id)}
-                        className="w-full text-left flex items-start gap-2.5 p-2 rounded border border-[#2A2F3D]/80 bg-[#12141A] hover:border-[#E04F67]/60 text-xs"
-                      >
-                        {step.done ? (
-                          <CheckCircle2
-                            className="h-4 w-4 text-emerald-400 shrink-0 mt-0.5"
-                            aria-hidden="true"
-                          />
-                        ) : (
-                          <Circle
-                            className="h-4 w-4 text-[#A6B0C0] shrink-0 mt-0.5"
-                            aria-hidden="true"
-                          />
-                        )}
-                        <span className={step.done ? 'line-through text-[#8E98AB]' : 'text-[#EDF0F5]'}>
-                          {step.label}
-                        </span>
-                      </button>
-                    </li>
-                  ))}
-                </ul>
+                <MissionStepsChecklist
+                  steps={node.dailyMissionSteps}
+                  onToggle={(stepId) => void onToggleMissionStep(node.id, stepId)}
+                />
               </div>
             ))}
           </div>
         )}
       </section>
 
-      {/* Skill Assessment & Practice Quiz */}
       <section className="rounded-xl border border-[#2A2F3D] bg-[#12141A] p-5 sm:p-6 space-y-4">
         <div className="flex flex-wrap items-end justify-between gap-4">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 flex-1 min-w-[240px]">
@@ -250,7 +356,6 @@ export function LearnUpskillModule({
               <Sparkles className="h-4 w-4" aria-hidden="true" />
               Start Skill Quiz
             </button>
-
             <button
               type="button"
               disabled={isBusy || selectedSkill.trim().length < 2}
@@ -264,125 +369,18 @@ export function LearnUpskillModule({
         </div>
 
         {practiceSession && (
-          <div className="p-4 rounded-xl bg-[#090A0D]/80 border border-[#2A2F3D] space-y-4">
-            <div className="flex items-center justify-between gap-2">
-              <h3 className="font-display text-base font-semibold text-[#EDF0F5]">
-                Diagnostic Assessment: {practiceSession.skill}
-              </h3>
-              <span className="font-mono-tech text-[11px] text-[#A6B0C0]">
-                {practiceSession.questions.length} questions
-              </span>
-            </div>
-
-            {practiceSession.questions.map((q, idx) => {
-              const picked = answers[q.id];
-              const isGraded = submittedQuizSkill === practiceSession.skill;
-              return (
-                <fieldset
-                  key={q.id}
-                  className="p-3.5 rounded-lg bg-[#12141A] border border-[#2A2F3D] space-y-2"
-                >
-                  <legend className="text-sm font-medium text-[#EDF0F5] px-1">
-                    {idx + 1}. {q.question}
-                  </legend>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
-                    {q.options.map((opt, optIdx) => {
-                      const selected = picked === optIdx;
-                      const correct = optIdx === q.correctIndex;
-                      let stateClass = 'bg-[#090A0D] border-[#2A2F3D] text-[#A6B0C0]';
-                      if (isGraded) {
-                        if (correct) {
-                          stateClass = 'bg-emerald-950/40 border-emerald-500/70 text-emerald-200';
-                        } else if (selected) {
-                          stateClass = 'bg-[#9E1B32]/30 border-[#E04F67] text-[#FFD6DD]';
-                        }
-                      } else if (selected) {
-                        stateClass = 'bg-[#9E1B32]/25 border-[#E04F67] text-[#EDF0F5]';
-                      }
-
-                      return (
-                        <button
-                          key={opt}
-                          type="button"
-                          onClick={() => setAnswers((prev) => ({ ...prev, [q.id]: optIdx }))}
-                          aria-pressed={selected}
-                          className={`text-left px-3 py-2 rounded-lg border text-xs transition-colors ${stateClass}`}
-                        >
-                          {opt}
-                        </button>
-                      );
-                    })}
-                  </div>
-                  {isGraded && (
-                    <p className="text-xs text-[#A6B0C0] pt-1">
-                      <strong className="text-[#EDF0F5]">Explanation:</strong> {q.explanation}
-                    </p>
-                  )}
-                </fieldset>
-              );
-            })}
-
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <p className="text-xs text-[#A6B0C0]">
-                <strong className="text-[#FF99AA]">Adaptive Revision Tip:</strong>{' '}
-                {practiceSession.revisionTip}
-              </p>
-              <button
-                type="button"
-                disabled={
-                  Object.keys(answers).length < practiceSession.questions.length ||
-                  submittedQuizSkill === practiceSession.skill
-                }
-                onClick={() => void handleGradeQuiz()}
-                className="px-4 py-2 rounded-lg bg-[#9E1B32] hover:bg-[#B81D3A] disabled:opacity-50 text-white text-xs font-medium"
-              >
-                {submittedQuizSkill === practiceSession.skill
-                  ? 'Score Saved to Weekly Summary'
-                  : 'Submit Quiz & Save Score'}
-              </button>
-            </div>
-          </div>
+          <DiagnosticQuizCard
+            practiceSession={practiceSession}
+            answers={answers}
+            submittedQuizSkill={submittedQuizSkill}
+            onSelectAnswer={(qId, optIdx) => setAnswers((prev) => ({ ...prev, [qId]: optIdx }))}
+            onSubmitQuiz={handleGradeQuiz}
+          />
         )}
-
-        {resourcesSession && (
-          <div className="p-4 rounded-xl bg-[#090A0D]/80 border border-[#2A2F3D] space-y-3">
-            <div className="flex items-center gap-2">
-              <BookOpen className="h-4 w-4 text-[#E04F67]" aria-hidden="true" />
-              <h3 className="font-display text-base font-semibold text-[#EDF0F5]">
-                Verified Learning Resources: {resourcesSession.skill}
-              </h3>
-            </div>
-            <p className="text-xs sm:text-sm text-[#A6B0C0]">{resourcesSession.guidanceSummary}</p>
-            {resourcesSession.sources.length === 0 ? (
-              <p className="text-xs text-amber-200">
-                Google Search grounding returned zero external URL citations for this query.
-              </p>
-            ) : (
-              <ul className="space-y-2">
-                {resourcesSession.sources.map((src) => (
-                  <li key={src.url}>
-                    <a
-                      href={src.url}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="inline-flex items-center gap-1.5 text-xs text-[#FF99AA] hover:underline"
-                    >
-                      <ExternalLink className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                      <span>{src.title}</span>
-                      <span className="text-[#8E98AB]">
-                        (retrieved {new Date(src.retrievedAt).toLocaleDateString()})
-                      </span>
-                    </a>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </div>
-        )}
+        {resourcesSession && <GroundedResourcesCard resourcesSession={resourcesSession} />}
       </section>
 
-      {/* Weekly Learning Summary */}
-      {learnState.quizAttempts.length > 0 && (
+      {attempts.length > 0 && (
         <section className="rounded-xl border border-[#2A2F3D] bg-[#12141A] p-5 sm:p-6">
           <div className="flex items-center gap-2 mb-3">
             <RefreshCw className="h-4 w-4 text-[#E04F67]" aria-hidden="true" />
@@ -391,7 +389,7 @@ export function LearnUpskillModule({
             </h2>
           </div>
           <ul className="space-y-2">
-            {learnState.quizAttempts.slice(0, 6).map((attempt) => (
+            {attempts.slice(0, 6).map((attempt) => (
               <li
                 key={attempt.id}
                 className="p-3 rounded-lg bg-[#090A0D] border border-[#2A2F3D] flex flex-wrap items-center justify-between gap-2 text-xs"

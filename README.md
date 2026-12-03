@@ -5,7 +5,7 @@ An adaptive, full-stack Career Operating System engineered for **engineering stu
 - **Chosen Vertical:** AI-Powered Career OS
 - **Target Persona:** Undergraduate engineering students (`CSE`, `IT`, `AI_DS`, `ECE`, `EEE`, `MECH`, `CIVIL`, `OTHER`, Years 1–4) preparing for technical internships, core/software placements, hackathons, and open-source programs while managing semester exams and tight weekly study budgets.
 - **Live Deployment URL:** `https://nexus-careeros.onrender.com`
-- **Public Repository:** `https://github.com/shivdhiksh/nexus-careeros` (single `main` branch, ~286 KB)
+- **Public Repository:** `https://github.com/shivdhiksh/nexus-careeros` (single `main` branch, well under 10 MB limit)
 
 ---
 
@@ -71,7 +71,8 @@ flowchart TD
 - Proposes atomic roadmap patches with `rationale`, `proposedHours`, and `proposedWeek`; patches remain `"pending"` and never mutate the active roadmap unless the student clicks **Accept & Apply**.
 - Optional NVIDIA Nemotron verification mode (`useVerificationAgent`) lets students route deep strategic plans through Nemotron with cross-provider fallback.
 
-### Context-Aware Decision-Making Logic (`shared/src/readiness.ts` & `shared/src/roadmapGraph.ts`)
+### Context-Aware Decision-Making & Deterministic Career Engine (`shared/src/careerEngine.ts`, `shared/src/readiness.ts`, `shared/src/roadmapGraph.ts`)
+- **8-Branch Deterministic Career & Starter Roadmap Catalog (`CAREER_TRACK_CATALOG`):** Provides structured, priority-ranked track evaluation (`evaluateCareerFitDeterministic`), realistic weekly study capacity diagnostics (`analyzeStudentConstraints`), gap-prioritized 30/90-day offline starter roadmaps (`buildDeterministicStarterRoadmap`) covering `CSE`, `IT`, `AI_DS`, `ECE`, `EEE`, `MECH`, `CIVIL`, and `OTHER` without skipping weekly buckets, and deterministic roadmap reconciliation when live AI quotas are exhausted.
 - **Transparent Readiness Planning Score (`0–100`, Labeled `PLANNING ESTIMATE · NOT A GUARANTEED OUTCOME`):**
   - **Skill Coverage (45%):** Compares student skills against role requirements (`LEVEL_VALUE`: `beginner=1`, `intermediate=2`, `advanced=3`, token-normalized matching). Distinguishes `exact` vs. `partial` keyword overlap (`Partial (~XX%)` referencing the confirmed user skill rather than misleading `"None"` labels) vs. `none`.
   - **Milestone Progress (30%):** Completed roadmap hours plus fractional `in_progress` credit proportional to checked `dailyMissionSteps`.
@@ -97,7 +98,7 @@ Instead of destructive roadmap regeneration, the **Career Digital Twin** (`Caree
 ## 6. Practical Real-World Usability
 
 - **Honest Anti-Hallucination Design:** No fabricated jobs, salaries, or hidden ATS percentages. Search-grounded links display retrieved URLs, timestamps, and explicit verification disclaimers.
-- **Responsive Accessible Navigation & Prerequisite Flows:** All 10 navigation destinations use responsive wrapping with zero horizontal nav overflow and full mouse/touch/keyboard (`Tab`, `Enter`, `Space`) access from startup—never blocked by `disabled` or `cursor-not-allowed` states. Visiting a module before onboarding or roadmap creation renders an actionable prerequisite screen (`ModulePrerequisiteGate`) with direct actions to configure the student profile or generate a roadmap. Code-split route chunks (`15–36 kB` each), non-blocking `<main id="main-content">` rendering, WCAG 2.2 AA contrast & focus rings, `prefers-reduced-motion` support, and verified zero horizontal overflow on desktop (`1280x800`) and mobile (`390x844`).
+- **Responsive Accessible Navigation & Prerequisite Flows:** All 10 navigation destinations use responsive wrapping with zero horizontal nav overflow and full mouse/touch/keyboard (`Tab`, `Enter`, `Space`) access from startup—never blocked by `disabled` or `cursor-not-allowed` states. Visiting a module before onboarding or roadmap creation renders an actionable prerequisite screen (`ModulePrerequisiteGate`) with direct actions to configure the student profile or generate a roadmap. Code-split route chunks (`15.37–40.57 kB` raw / `2.76–6.78 kB` gzipped each), non-blocking `<main id="main-content">` rendering, WCAG 2.2 AA contrast & focus rings, `prefers-reduced-motion` support, and verified zero horizontal overflow on desktop (`1280x800`), tablet (`768x1024`), and mobile (`390x844`).
 - **Graceful Degradation, Draft Recovery & Queue Safety:** Automatic `localStorage` draft preservation on `ProfileIntake` across tab switches (`profile_draft`), write-local-first fallback marking `pending_sync` when Firestore writes are temporarily unavailable (`Retry Cloud Sync` without wiping user edits), serialized per-slice Cloud Firestore write queues (`enqueueSliceWrite`) with settled-entry cleanup and rejection isolation (`QUALITY-01`), and an explicit non-AI `Load Offline Starter Plan (Non-AI)` template (`DETERMINISTIC STARTER TEMPLATE · NOT LIVE AI`) offered only when live AI roadmap generation fails.
 
 ---
@@ -140,12 +141,13 @@ npm start         # Serves built API + SPA on PORT (default 8080)
 
 ### Verification Commands
 ```bash
-npm run lint          # Builds @nexus/shared declarations + ESLint strict TS & jsx-a11y
+npm run format:check  # Verifies Prettier code formatting across all TS/TSX/E2E files
+npm run lint          # Builds @nexus/shared declarations + ESLint strict TS, complexity <= 10, max-depth <= 3 & jsx-a11y
 npm run typecheck     # Typechecks shared, server, and client
-npm test              # Runs Vitest suite (11 files, 53 tests)
-npm run test:e2e      # Runs Playwright E2E + Axe WCAG 2.2 AA suite (4 specs)
+npm run test:coverage # Runs Vitest suite + 54-scenario benchmark with V8 coverage thresholds
+npm run test:e2e      # Runs Playwright E2E + Axe WCAG 2.2 AA suite (desktop, tablet, mobile)
 npm run verify:live   # Isolated verification of Gemini, Nemotron, and Firebase Admin
-npm run audit:deps    # Runs npm audit --omit=dev
+npm run audit:deps    # Runs npm audit --audit-level=high
 ```
 
 ### Deployment
@@ -169,21 +171,42 @@ npm run audit:deps    # Runs npm audit --omit=dev
 
 ## 10. Security Controls & Remaining Dependency Advisories
 
+See [SECURITY.md](SECURITY.md) for the full threat model and responsible disclosure policy.
+
 - **Server Hardening:** Helmet CSP (`'self'`, `apis.google.com`, `*.firebaseapp.com`, `firestore.googleapis.com`), explicit CORS allowlist, per-UID/IP rate limiting, bounded 256 KB JSON bodies, `errorHandler.ts` redacting bearer tokens/API keys (`AIza...`, `nvapi-...`, `gh*_...`), and `sanitizePiiForAI` scrubbing emails, phone numbers, Aadhaar, and PAN numbers before AI calls.
 - **Firestore Rules Enforcement:** Strict `isOwner(userId)` ownership checks, field allowlists and payload caps across all 9 user document paths, and final `allow read, write: if false;` catch-all deny.
-- **Dependency Audit (`npm audit --omit=dev`):** Reports **4 High** transitive advisories strictly inside one browser client dependency chain (`firebase@13.4.0 -> @firebase/firestore -> @grpc/grpc-js@1.9.16`: upstream gRPC server advisories `GHSA-m9gg-hp2v-232j` and `GHSA-f596-whhp-79r4`). Not reachable in NEXUS AI's runtime because the SPA exclusively uses `firebase/firestore/lite` over HTTP REST and starts zero gRPC servers, while server-side `firebase-admin@14.5.1` already resolves patched `@grpc/grpc-js@1.14.7`. Avoided breaking downgrade to `firebase@9.14.0`.
+- **Dependency Audit (`npm audit --omit=dev`):** Reports **4 High** (0 Critical) transitive advisories strictly inside one browser client dependency chain (`firebase@13.4.0 -> @firebase/firestore -> @grpc/grpc-js@1.9.16`: upstream gRPC server advisories `GHSA-m9gg-hp2v-232j` and `GHSA-f596-whhp-79r4`). Not reachable in NEXUS AI's runtime because the SPA exclusively uses `firebase/firestore/lite` over HTTP REST and starts zero gRPC servers, while server-side `firebase-admin@14.5.1` already resolves patched `@grpc/grpc-js@1.14.7`. Avoided breaking downgrade to `firebase@9.14.0`.
 
 ---
 
-## 11. Observed Verification Results
+## 11. Requirements Traceability Matrix & Verified Engineering Metrics
 
-- **Lint (`npm run lint`):** Passed (`0` errors, `0` warnings).
+### Requirements Traceability Matrix
+
+| Requirement / Block | Implementation Files | Automated & E2E Verification | Status |
+|---|---|---|---|
+| **Block 01: AI Career Discovery** | `client/src/components/profile/ProfileIntake.tsx`, `profileDraftUtils.ts`, `ProfileSubsections.tsx`, `server/src/routes/profile.ts` | `nexusBenchmark.test.ts` (36 dev + 18 holdout), `componentsIntegration.test.tsx` (`WEBSITE-04` hydration), `student-journey.spec.ts` (`LIVE-02` draft) | **Verified** |
+| **Block 02: Adaptive Career Roadmap** | `shared/src/careerEngine.ts`, `shared/src/roadmapGraph.ts`, `server/src/routes/roadmap.ts`, `SkillTreeView.tsx` | `readinessAndGraph.test.ts`, `nexusBenchmark.test.ts` (54 scenarios), `apiAndSync.test.ts`, `student-journey.spec.ts` | **Verified** |
+| **Block 03: Learn & Upskill** | `server/src/routes/learn.ts`, `client/src/components/learn/LearnUpskillModule.tsx` | `careerOsBlocks.test.ts`, `routesAndAuth.test.ts`, `componentsIntegration.test.tsx`, `student-journey.spec.ts` | **Verified** |
+| **Block 04: Build & Showcase + GitHub** | `server/src/routes/projects.ts`, `github.ts`, `services/githubService.ts`, `ProjectIntelligence.tsx` | `githubService.test.ts`, `routesAndAuth.test.ts`, `componentsIntegration.test.tsx`, `student-journey.spec.ts` | **Verified** |
+| **Digital Twin What-If Engine** | `server/src/services/roadmapDiff.ts`, `client/src/components/twin/{CareerDigitalTwin,TwinComparisonSection,twinUtils}.ts*` | `roadmapDiff.test.ts`, `componentsIntegration.test.tsx`, `hooksAndFlows.test.tsx`, `student-journey.spec.ts` | **Verified** |
+| **Block 05: Opportunity Radar** | `server/src/routes/opportunities.ts`, `client/src/components/radar/OpportunityRadarModule.tsx` | `careerOsBlocks.test.ts`, `componentsIntegration.test.tsx`, `student-journey.spec.ts` | **Verified** |
+| **Block 06: Professional Identity** | `server/src/routes/identity.ts`, `ProfessionalIdentityModule.tsx`, `sanitizePiiForAI` | `hybridAndSecurity.test.ts`, `routesAndAuth.test.ts`, `componentsIntegration.test.tsx`, `student-journey.spec.ts` | **Verified** |
+| **Block 07: Internships & Jobs** | `server/src/routes/jobs.ts`, `client/src/components/jobs/InternshipJobModule.tsx` | `careerOsBlocks.test.ts`, `componentsIntegration.test.tsx`, `hooksAndFlows.test.tsx`, `student-journey.spec.ts` | **Verified** |
+| **Block 08: Personal AI Career Agent** | `server/src/routes/agent.ts`, `client/src/components/agent/CareerAgentPanel.tsx`, `applyAgentProposalToRoadmap` | `routesAndAuth.test.ts`, `roadmapState.test.ts`, `componentsIntegration.test.tsx`, `student-journey.spec.ts` | **Verified** |
+| **AI Fallback & Offline Resilience** | `server/src/services/{aiProvider,aiErrors,quotaStore}.ts`, `client/src/utils/starterRoadmap.ts` | `aiProvider.test.ts`, `auditRegressions.test.ts`, `hardening.test.ts`, `student-journey.spec.ts` (`LIVE-01`) | **Verified** |
+| **Security, Isolation & Queue Safety** | `firestore.rules`, `server/src/middleware/{auth,errorHandler,rateLimiter}.ts`, `client/src/lib/storage.ts`, `SECURITY.md` | `hardening.test.ts`, `storageResilience.test.ts`, `apiAndSync.test.ts`, live 2-UID Firestore check | **Verified** |
+| **WCAG 2.2 AA & Multi-Viewport UI** | `AppShell.tsx`, `ModuleRouter.tsx`, `ModulePrerequisiteGate.tsx`, `SkillGapChart.tsx` | `student-journey.spec.ts` (`1280x800`, `768x1024`, `390x844` + Axe `wcag22aa` = 0 violations) | **Verified** |
+
+### Observed Verification Results
+
+- **Formatting (`npm run format:check`):** Passed across all `shared`, `server`, `client`, and E2E sources.
+- **Lint (`npm run lint`) & Complexity Guard:** Passed (`0` errors, `0` warnings) with permanent ESLint rules `complexity <= 10`, `max-depth <= 3`, `0` circular dependencies, and strict `jsx-a11y` checks on all production files.
 - **Typecheck (`npm run typecheck`):** Passed (`@nexus/shared`, `@nexus/server`, `@nexus/client`).
-- **Vitest (`npm test`):** **11/11 files, 53/53 tests passed** (readiness math & partial skill-match evidence, DAG topological validation, client roadmap/agent state transitions, GitHub 429 rate-limit recovery, concurrent write-queue serialization/cleanup/no unhandled rejections, profile draft & offline sync-pending recovery, incremental streaming body limits, budget-before-quota checks, primary-to-fallback latency budgeting, PII scrubbing, rate-limit/CORS isolation, all 8-block routes, and static `firestore.rules` checks).
-- **Playwright + Axe (`npm run test:e2e`):** **4/4 specs passed** against isolated `e2eTestServer.ts` (all 10 nav tabs reachable via keyboard `Tab`/`Enter`/`Space` & mouse before onboarding with zero nav overflow or `not-allowed` cursors, post-profile pre-roadmap prerequisite gates, full 8-block student journey, WCAG 2.2 AA zero-violation scans, `390x844` mobile navigation + overflow check, and `LIVE-01/02/03` profile draft retention, partial skill overlap formatting, and explicit non-AI starter fallback under simulated `504`).
-- **Lighthouse (`http://localhost:8080` production build):** Accessibility **100**, SEO **100**, Best Practices **96**, Performance **80**.
+- **Vitest + V8 Coverage (`npm run test:coverage`):** **16/16 test files, 121/121 tests passed**, including the **54-scenario deterministic benchmark** (`36 dev` + `18 holdout` across all 8 engineering branches and years 1–4). Full-monorepo V8 coverage across all production source files: **80.63% Statements | 63.36% Branches | 77.60% Functions | 82.82% Lines** (enforced by permanent CI thresholds `78% / 60% / 75% / 80%`).
+- **Playwright + Axe (`npm run test:e2e`):** **5/5 specs passed** against isolated `e2eTestServer.ts` covering desktop (`1280x800`), tablet (`768x1024`), and mobile (`390x844`) viewports, keyboard navigation (`Tab`/`Enter`/`Space`), zero horizontal overflow, reload/nav draft retention, partial-match formatting, explicit non-AI starter fallback on `504`, and **0 Axe WCAG 2.2 AA violations**.
+- **Runtime Performance:** Production server cold boot `1611.12 ms`, cold `/api/health` `19.22 ms`, warm `/api/health` `4.40 ms`; code-split lazy route chunks (`15.37–40.57 kB` raw / `2.76–6.78 kB` gzipped).
 - **Live Production Verification (`https://nexus-careeros.onrender.com`):**
-  - Extended bundle verification (`VITE_ENABLE_EXTENDED_FIRESTORE=true` confirmed active in `/assets/index-Bg6AjfAl.js`).
-  - Live Cloud Firestore verification across two independent anonymous users (`UID A` vs. `UID B`): owner write + readback passed and cross-user `getDoc`/`setDoc` returned `permission-denied` across `profile/current` (`aptitudeProfile`), `learn/state`, `opportunities/tracked`, `identity/latest`, and `applications/tracked`.
-  - Live browser `localStorage.clear()` + `page.reload()` recovery verified milestone completion + Opportunity Radar item recovered purely from Cloud Firestore with **0 console errors, 0 sync warnings, 0 page errors, and 0 failed HTTP requests**.
-  - Live API endpoint verification returned **`HTTP 200`** across `/api/health`, `/api/profile/analyze`, `/api/roadmap/generate`, `/api/roadmap/recalculate` (Digital Twin), `/api/learn/practice`, `/api/projects/recommend`, `/api/identity/analyze-resume`, `/api/jobs/analyze`, and `/api/agent/advise` via `nvidia-nemotron` fallback (`gemini-3.5-flash-lite` + `nvidia/nemotron-3.5-lightning-30b-a3b` + `firebase-admin` also verified directly via `npm run verify:live`). Note: `/api/github/analyze` returned a handled `502` (`GitHub API returned status 403/403`) on unauthenticated shared Render egress.
+  - Extended bundle verification (`VITE_ENABLE_EXTENDED_FIRESTORE=true` confirmed active).
+  - Live Cloud Firestore verification across two independent anonymous users (`UID A` vs. `UID B`): owner write + readback passed and cross-user `getDoc`/`setDoc` returned `permission-denied` across all 9 collections.
+  - Live API endpoint verification confirmed healthy `/api/health` and AI generation with Gemini primary + NVIDIA Nemotron fallback and Firebase Admin JWT authentication.

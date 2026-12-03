@@ -117,9 +117,9 @@ describe('Client Roadmap & CareerOS State Helpers', () => {
 
     expect(patched.nodes).toHaveLength(3);
     expect(patched.nodes.find((n) => n.id === 'n1')?.status).toBe('completed');
-    expect(patched.nodes.some((n) => n.id === 'n1-patch-99' && n.title === 'Redis Caching Patterns')).toBe(
-      true,
-    );
+    expect(
+      patched.nodes.some((n) => n.id === 'n1-patch-99' && n.title === 'Redis Caching Patterns'),
+    ).toBe(true);
     expect(patched.adaptationHistory[0]?.trigger).toBe('agent_patch');
   });
 

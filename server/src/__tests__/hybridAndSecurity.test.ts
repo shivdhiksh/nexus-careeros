@@ -84,7 +84,9 @@ describe('Hybrid AI Provider (Gemini primary + Nemotron 3 fallback)', () => {
     fetchMock.mockRestore();
 
     // Now test Nemotron HTTP 500 fallback to Gemini
-    vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('Upstream error', { status: 500 }));
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response('Upstream error', { status: 500 }),
+    );
     const proto = Object.getPrototypeOf(provider) as {
       callGeminiWithRetry: <T>() => Promise<T>;
     };

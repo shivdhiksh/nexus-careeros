@@ -63,35 +63,41 @@ const MAX_NIM_RESPONSE_BYTES = 512_000;
 const MAX_GROUNDING_SOURCES = 8;
 const ONE_MINUTE_MS = 60_000;
 
+async function readStreamChunksBounded(
+  reader: ReadableStreamDefaultReader<Uint8Array>,
+  maxBytes: number,
+): Promise<string> {
+  const decoder = new TextDecoder('utf-8');
+  const chunks: string[] = [];
+  let totalBytes = 0;
+
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      totalBytes += value.byteLength;
+      if (totalBytes > maxBytes) {
+        await reader.cancel().catch(() => undefined);
+        throw new Error('NVIDIA Nemotron response exceeded payload size limit.');
+      }
+      chunks.push(decoder.decode(value, { stream: true }));
+    }
+    chunks.push(decoder.decode());
+    return chunks.join('');
+  } finally {
+    reader.releaseLock();
+  }
+}
+
 /**
  * Reads an HTTP response body incrementally up to `maxBytes` UTF-8 bytes without buffering
  * unbounded upstream payloads into memory first. Cancels the stream immediately on overflow.
  */
 export async function readBoundedUtf8Json<T>(res: Response, maxBytes: number): Promise<T> {
   if (res.body && typeof res.body.getReader === 'function') {
-    const reader = res.body.getReader();
-    const decoder = new TextDecoder('utf-8');
-    const chunks: string[] = [];
-    let totalBytes = 0;
-
-    try {
-      for (;;) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        totalBytes += value.byteLength;
-        if (totalBytes > maxBytes) {
-          await reader.cancel().catch(() => undefined);
-          throw new Error('NVIDIA Nemotron response exceeded payload size limit.');
-        }
-        chunks.push(decoder.decode(value, { stream: true }));
-      }
-      chunks.push(decoder.decode());
-      return JSON.parse(chunks.join('')) as T;
-    } finally {
-      reader.releaseLock();
-    }
+    const raw = await readStreamChunksBounded(res.body.getReader(), maxBytes);
+    return JSON.parse(raw) as T;
   }
-
   if (typeof res.text === 'function') {
     const rawBody = await res.text();
     if (Buffer.byteLength(rawBody, 'utf8') > maxBytes) {
@@ -99,7 +105,6 @@ export async function readBoundedUtf8Json<T>(res: Response, maxBytes: number): P
     }
     return JSON.parse(rawBody) as T;
   }
-
   return (await res.json()) as T;
 }
 
@@ -107,6 +112,42 @@ interface NemotronChatResponse {
   choices?: Array<{
     message?: { content?: string | null; reasoning_content?: string | null };
   }>;
+}
+
+interface GroundingChunk {
+  web?: { uri?: string; title?: string };
+}
+
+function toGroundingSource(
+  chunk: GroundingChunk,
+  seenUrls: Set<string>,
+  retrievedAt: string,
+): GroundingSource | null {
+  const uri = chunk.web?.uri;
+  if (!uri || !/^https?:\/\//i.test(uri) || seenUrls.has(uri)) return null;
+  seenUrls.add(uri);
+  return {
+    title: (chunk.web?.title ?? uri).slice(0, 180),
+    url: uri.slice(0, 480),
+    retrievedAt,
+  };
+}
+
+function extractGroundingSources(
+  candidates: Array<{ groundingMetadata?: { groundingChunks?: GroundingChunk[] } }>,
+): GroundingSource[] {
+  const sources: GroundingSource[] = [];
+  const seenUrls = new Set<string>();
+  const retrievedAt = new Date().toISOString();
+  const chunks = candidates[0]?.groundingMetadata?.groundingChunks ?? [];
+
+  for (const chunk of chunks) {
+    const source = toGroundingSource(chunk, seenUrls, retrievedAt);
+    if (!source) continue;
+    sources.push(source);
+    if (sources.length >= MAX_GROUNDING_SOURCES) break;
+  }
+  return sources;
 }
 
 /**
@@ -125,10 +166,7 @@ export class HybridAIProvider implements AIProvider {
   constructor(env: AppEnv, timeoutMs = DEFAULT_TIMEOUT_MS, quotaStore?: QuotaStore | null) {
     this.env = env;
     this.timeoutMs = timeoutMs;
-    this.geminiClient = env.GEMINI_API_KEY
-      ? new GoogleGenAI({ apiKey: env.GEMINI_API_KEY })
-      : null;
-
+    this.geminiClient = env.GEMINI_API_KEY ? new GoogleGenAI({ apiKey: env.GEMINI_API_KEY }) : null;
     this.quotaStore =
       quotaStore !== undefined
         ? quotaStore
@@ -166,14 +204,12 @@ export class HybridAIProvider implements AIProvider {
     this.quotaState.minuteTimestamps = this.quotaState.minuteTimestamps.filter(
       (ts) => now - ts < ONE_MINUTE_MS,
     );
-
     if (this.quotaState.dayCount >= this.env.GEMINI_RPD_LIMIT) {
       return {
         allowed: false,
         reason: `Daily Gemini free-tier quota (${String(this.env.GEMINI_RPD_LIMIT)}/day) reached.`,
       };
     }
-
     if (this.quotaState.minuteTimestamps.length >= this.env.GEMINI_RPM_LIMIT) {
       return {
         allowed: false,
@@ -187,7 +223,9 @@ export class HybridAIProvider implements AIProvider {
     return { allowed: true };
   }
 
-  private reserveGeminiQuotaWithinBudget(deadlineAt: number): { allowed: true } | { allowed: false; reason: string } {
+  private reserveGeminiQuotaWithinBudget(
+    deadlineAt: number,
+  ): { allowed: true } | { allowed: false; reason: string } {
     this.remainingBudgetMs(deadlineAt);
     return this.reserveGeminiQuota();
   }
@@ -240,6 +278,31 @@ export class HybridAIProvider implements AIProvider {
     };
   }
 
+  private computeAttemptBudgets(preferNemotron?: boolean): {
+    totalBudgetMs: number;
+    primaryAttemptCapMs: number;
+    fallbackAttemptCapMs: number;
+  } {
+    const hasSecondary = preferNemotron ? this.isGeminiConfigured() : this.isNemotronConfigured();
+    if (!hasSecondary) {
+      return {
+        totalBudgetMs: Math.max(this.timeoutMs + 2000, SINGLE_PROVIDER_MIN_MS),
+        primaryAttemptCapMs: this.timeoutMs,
+        fallbackAttemptCapMs: this.timeoutMs,
+      };
+    }
+    const baseTotal = this.timeoutMs * 2 + 2000;
+    return {
+      totalBudgetMs:
+        this.timeoutMs >= 15_000 ? Math.max(baseTotal, FALLBACK_RESERVE_MIN_MS) : baseTotal,
+      primaryAttemptCapMs: Math.min(this.timeoutMs, PRIMARY_ATTEMPT_CAP_MS),
+      fallbackAttemptCapMs:
+        this.timeoutMs >= 15_000
+          ? Math.max(this.timeoutMs, FALLBACK_ATTEMPT_MIN_MS)
+          : this.timeoutMs,
+    };
+  }
+
   private async runNemotronStructured<T>(
     req: StructuredAIRequest<T>,
     deadlineAt: number,
@@ -272,90 +335,60 @@ export class HybridAIProvider implements AIProvider {
     };
   }
 
-  public async generateStructured<T>(
+  private async executeGeminiPreferred<T>(
     req: StructuredAIRequest<T>,
+    deadlineAt: number,
+    startedAt: number,
+    primaryAttemptCapMs: number,
+    fallbackAttemptCapMs: number,
   ): Promise<StructuredAIResponse<T>> {
-    const release = this.acquireSlot();
-    const startedAt = Date.now();
-    const hasSecondaryFallback = req.preferNemotron
-      ? this.isGeminiConfigured()
-      : this.isNemotronConfigured();
-    const totalBudgetMs = hasSecondaryFallback
-      ? this.timeoutMs >= 15_000
-        ? Math.max(this.timeoutMs * 2 + 2000, FALLBACK_RESERVE_MIN_MS)
-        : this.timeoutMs * 2 + 2000
-      : Math.max(this.timeoutMs + 2000, SINGLE_PROVIDER_MIN_MS);
-    const deadlineAt = startedAt + totalBudgetMs;
-    const primaryAttemptCapMs = hasSecondaryFallback
-      ? Math.min(this.timeoutMs, PRIMARY_ATTEMPT_CAP_MS)
-      : this.timeoutMs;
-    const fallbackAttemptCapMs =
-      this.timeoutMs >= 15_000 ? Math.max(this.timeoutMs, FALLBACK_ATTEMPT_MIN_MS) : this.timeoutMs;
-
-    try {
-      if (req.preferNemotron) {
-        return await this.executeNemotronPreferred(req, deadlineAt, startedAt, primaryAttemptCapMs);
-      }
-
-      if (!this.isGeminiConfigured()) {
-        if (this.isNemotronConfigured()) {
-          return await this.runNemotronStructured(
-            req,
-            deadlineAt,
-            startedAt,
-            fallbackAttemptCapMs,
-            'GEMINI_API_KEY not configured; served via NVIDIA Nemotron.',
-          );
-        }
-        throw new AppHttpError(
-          503,
-          'GEMINI_UNCONFIGURED',
-          'GEMINI_API_KEY is not configured on the server.',
-        );
-      }
-
-      const quota = this.reserveGeminiQuotaWithinBudget(deadlineAt);
-      if (!quota.allowed) {
-        if (this.isNemotronConfigured()) {
-          return await this.runNemotronStructured(
-            req,
-            deadlineAt,
-            startedAt,
-            fallbackAttemptCapMs,
-            `${quota.reason} Routed to NVIDIA Nemotron.`,
-          );
-        }
-        throw new AppHttpError(429, 'GEMINI_QUOTA_REACHED', quota.reason);
-      }
-
-      try {
-        const data = await this.callGeminiWithRetry(req, deadlineAt, primaryAttemptCapMs);
-        return {
-          data,
-          metrics: this.recordVerifiedAndBuildMetrics('gemini', startedAt),
-        };
-      } catch (err) {
-        if (!this.isNemotronConfigured()) throw err;
-        console.warn(
-          `[AI-FALLBACK] op=${req.operation} Gemini->Nemotron elapsedMs=${String(Date.now() - startedAt)} reason=${redactSensitiveText(err instanceof Error ? err.message : 'failed')}`,
-        );
-        return await this.runNemotronStructured(
+    if (!this.isGeminiConfigured()) {
+      if (this.isNemotronConfigured()) {
+        return this.runNemotronStructured(
           req,
           deadlineAt,
           startedAt,
           fallbackAttemptCapMs,
-          'Primary AI unavailable; seamlessly served via NVIDIA Nemotron.',
+          'GEMINI_API_KEY not configured; served via NVIDIA Nemotron.',
         );
       }
+      throw new AppHttpError(
+        503,
+        'GEMINI_UNCONFIGURED',
+        'GEMINI_API_KEY is not configured on the server.',
+      );
+    }
+
+    const quota = this.reserveGeminiQuotaWithinBudget(deadlineAt);
+    if (!quota.allowed) {
+      if (this.isNemotronConfigured()) {
+        return this.runNemotronStructured(
+          req,
+          deadlineAt,
+          startedAt,
+          fallbackAttemptCapMs,
+          `${quota.reason} Routed to NVIDIA Nemotron.`,
+        );
+      }
+      throw new AppHttpError(429, 'GEMINI_QUOTA_REACHED', quota.reason);
+    }
+
+    try {
+      const data = await this.callGeminiWithRetry(req, deadlineAt, primaryAttemptCapMs);
+      return { data, metrics: this.recordVerifiedAndBuildMetrics('gemini', startedAt) };
     } catch (err) {
-      if (err instanceof AppHttpError && err.statusCode === 504) {
-        console.warn(
-          `[AI-TIMEOUT] op=${req.operation} elapsedMs=${String(Date.now() - startedAt)} msg=${redactSensitiveText(err.message)}`,
-        );
-      }
-      throw err;
-    } finally {
-      release();
+      if (!this.isNemotronConfigured()) throw err;
+      const reason = redactSensitiveText(err instanceof Error ? err.message : 'failed');
+      console.warn(
+        `[AI-FALLBACK] op=${req.operation} Gemini->Nemotron elapsedMs=${String(Date.now() - startedAt)} reason=${reason}`,
+      );
+      return this.runNemotronStructured(
+        req,
+        deadlineAt,
+        startedAt,
+        fallbackAttemptCapMs,
+        'Primary AI unavailable; seamlessly served via NVIDIA Nemotron.',
+      );
     }
   }
 
@@ -379,9 +412,8 @@ export class HybridAIProvider implements AIProvider {
       return await this.runNemotronStructured(req, deadlineAt, startedAt, primaryAttemptCapMs);
     } catch (err) {
       if (!this.isGeminiConfigured()) throw err;
-      console.warn(
-        `[AI-FALLBACK] op=${req.operation} Nemotron->Gemini reason=${redactSensitiveText(err instanceof Error ? err.message : 'failed')}`,
-      );
+      const reason = redactSensitiveText(err instanceof Error ? err.message : 'failed');
+      console.warn(`[AI-FALLBACK] op=${req.operation} Nemotron->Gemini reason=${reason}`);
       return this.runGeminiStructuredWithQuota(
         req,
         deadlineAt,
@@ -392,6 +424,83 @@ export class HybridAIProvider implements AIProvider {
     }
   }
 
+  /**
+   * Executes schema-validated structured inference across Gemini and NVIDIA Nemotron with
+   * strict end-to-end deadline budgets, atomic quota accounting, and automatic fallback.
+   */
+  public async generateStructured<T>(
+    req: StructuredAIRequest<T>,
+  ): Promise<StructuredAIResponse<T>> {
+    const release = this.acquireSlot();
+    const startedAt = Date.now();
+    const { totalBudgetMs, primaryAttemptCapMs, fallbackAttemptCapMs } = this.computeAttemptBudgets(
+      req.preferNemotron,
+    );
+    const deadlineAt = startedAt + totalBudgetMs;
+
+    try {
+      return req.preferNemotron
+        ? await this.executeNemotronPreferred(req, deadlineAt, startedAt, primaryAttemptCapMs)
+        : await this.executeGeminiPreferred(
+            req,
+            deadlineAt,
+            startedAt,
+            primaryAttemptCapMs,
+            fallbackAttemptCapMs,
+          );
+    } catch (err) {
+      if (err instanceof AppHttpError && err.statusCode === 504) {
+        console.warn(
+          `[AI-TIMEOUT] op=${req.operation} elapsedMs=${String(Date.now() - startedAt)} msg=${redactSensitiveText(err.message)}`,
+        );
+      }
+      throw err;
+    } finally {
+      release();
+    }
+  }
+
+  private invokeGeminiContent(params: {
+    userPrompt: string;
+    systemPrompt: string;
+    controller: AbortController;
+    timeoutMs: number;
+    label: string;
+    useSearchGrounding?: boolean;
+    temperature: number;
+    maxOutputTokens: number;
+  }) {
+    if (!this.geminiClient) {
+      throw new AppHttpError(
+        503,
+        'GEMINI_UNCONFIGURED',
+        'GEMINI_API_KEY is not configured on the server.',
+      );
+    }
+    return raceWithAbort(
+      this.geminiClient.models.generateContent({
+        model: this.env.GEMINI_MODEL,
+        contents: params.userPrompt,
+        config: {
+          systemInstruction: params.systemPrompt,
+          ...(params.useSearchGrounding
+            ? { tools: [{ googleSearch: {} }] }
+            : { responseMimeType: 'application/json' }),
+          temperature: params.temperature,
+          maxOutputTokens: params.maxOutputTokens,
+          abortSignal: params.controller.signal,
+        },
+      }),
+      params.controller,
+      params.timeoutMs,
+      params.label,
+    );
+  }
+
+  /**
+   * Runs Gemini Search-grounded retrieval with per-slot concurrency gating, atomic quota
+   * reservation, and deduplicated HTTPS grounding citation extraction.
+   */
   public async generateWithSearchGrounding<T>(
     req: GroundedSearchRequest<T>,
   ): Promise<GroundedAIResponse<T>> {
@@ -409,58 +518,30 @@ export class HybridAIProvider implements AIProvider {
 
     try {
       const quota = this.reserveGeminiQuota();
-      if (!quota.allowed) {
-        throw new AppHttpError(429, 'GEMINI_QUOTA_REACHED', quota.reason);
-      }
+      if (!quota.allowed) throw new AppHttpError(429, 'GEMINI_QUOTA_REACHED', quota.reason);
 
-      const response = await raceWithAbort(
-        this.geminiClient.models.generateContent({
-          model: this.env.GEMINI_MODEL,
-          contents: req.userPrompt,
-          config: {
-            systemInstruction: req.systemPrompt,
-            tools: [{ googleSearch: {} }],
-            temperature: 0.2,
-            maxOutputTokens: 1600,
-            abortSignal: controller.signal,
-          },
-        }),
+      const response = await this.invokeGeminiContent({
+        userPrompt: req.userPrompt,
+        systemPrompt: req.systemPrompt,
         controller,
-        this.timeoutMs,
-        'Gemini grounded search',
-      );
+        timeoutMs: this.timeoutMs,
+        label: 'Gemini grounded search',
+        useSearchGrounding: true,
+        temperature: 0.2,
+        maxOutputTokens: 1600,
+      });
 
-      const rawText = response.text ?? '';
-      const parsedJson = extractJsonFromText(rawText);
-      const validated = req.schema.parse(parsedJson);
-
-      const sources: GroundingSource[] = [];
-      const retrievedAt = new Date().toISOString();
-      const candidates = response.candidates ?? [];
-      const chunks = candidates[0]?.groundingMetadata?.groundingChunks ?? [];
-
-      for (const chunk of chunks) {
-        const uri = chunk.web?.uri;
-        const title = chunk.web?.title;
-        if (uri && /^https?:\/\//i.test(uri) && !sources.some((s) => s.url === uri)) {
-          sources.push({
-            title: (title ?? uri).slice(0, 180),
-            url: uri.slice(0, 480),
-            retrievedAt,
-          });
-        }
-      }
-
-      const groundedSources = sources.slice(0, MAX_GROUNDING_SOURCES);
+      const data = req.schema.parse(extractJsonFromText(response.text ?? ''));
+      const sources = extractGroundingSources(response.candidates ?? []);
       return {
-        data: validated,
-        sources: groundedSources,
-        groundingAvailable: groundedSources.length > 0,
+        data,
+        sources,
+        groundingAvailable: sources.length > 0,
         metrics: this.recordVerifiedAndBuildMetrics(
           'gemini',
           startedAt,
           undefined,
-          groundedSources.length > 0,
+          sources.length > 0,
         ),
       };
     } catch (err) {
@@ -468,6 +549,27 @@ export class HybridAIProvider implements AIProvider {
     } finally {
       release();
     }
+  }
+
+  private async executeSingleGeminiAttempt<T>(
+    req: StructuredAIRequest<T>,
+    attemptMs: number,
+    controller: AbortController,
+  ): Promise<T> {
+    const response = await this.invokeGeminiContent({
+      userPrompt: req.userPrompt,
+      systemPrompt: req.systemPrompt,
+      controller,
+      timeoutMs: attemptMs,
+      label: 'Gemini structured generation',
+      temperature: req.temperature ?? 0.25,
+      maxOutputTokens: req.maxOutputTokens ?? 3200,
+    });
+    const rawText = response.text;
+    if (!rawText) throw new Error('Gemini returned an empty response.');
+    const result = req.schema.safeParse(extractJsonFromText(rawText));
+    if (!result.success) throw new Error('Gemini response failed schema validation.');
+    return result.data;
   }
 
   private async callGeminiWithRetry<T>(
@@ -488,44 +590,39 @@ export class HybridAIProvider implements AIProvider {
       const attemptMs = Math.min(maxAttemptMs, this.remainingBudgetMs(deadlineAt));
       if (attempt > 0) {
         const retryQuota = this.reserveGeminiQuotaWithinBudget(deadlineAt);
-        if (!retryQuota.allowed) {
+        if (!retryQuota.allowed)
           throw new AppHttpError(429, 'GEMINI_QUOTA_REACHED', retryQuota.reason);
-        }
       }
 
       const controller = new AbortController();
-
       try {
-        const response = await raceWithAbort(
-          this.geminiClient.models.generateContent({
-            model: this.env.GEMINI_MODEL,
-            contents: req.userPrompt,
-            config: {
-              systemInstruction: req.systemPrompt,
-              responseMimeType: 'application/json',
-              temperature: req.temperature ?? 0.25,
-              maxOutputTokens: req.maxOutputTokens ?? 3200,
-              abortSignal: controller.signal,
-            },
-          }),
-          controller,
-          attemptMs,
-          'Gemini structured generation',
-        );
-
-        const rawText = response.text;
-        if (!rawText) throw new Error('Gemini returned an empty response.');
-
-        const result = req.schema.safeParse(extractJsonFromText(rawText));
-        if (!result.success) throw new Error('Gemini response failed schema validation.');
-        return result.data;
+        return await this.executeSingleGeminiAttempt(req, attemptMs, controller);
       } catch (err) {
         lastError = err;
         if (isPermanentProviderError(err) || controller.signal.aborted) break;
       }
     }
-
     throw classifyProviderFailure('Gemini', lastError);
+  }
+
+  private async executeSingleNemotronAttempt<T>(
+    endpoint: string,
+    req: StructuredAIRequest<T>,
+    attemptMs: number,
+    controller: AbortController,
+  ): Promise<T> {
+    const payload = await raceWithAbort(
+      this.fetchNemotronCompletion(endpoint, req, controller.signal),
+      controller,
+      attemptMs,
+      'NVIDIA Nemotron',
+    );
+    const msgObj = payload.choices?.[0]?.message;
+    const content = msgObj?.content?.trim() || msgObj?.reasoning_content?.trim();
+    if (!content) throw new Error('NVIDIA Nemotron returned empty content.');
+    const parsed = req.schema.safeParse(extractJsonFromText(content));
+    if (!parsed.success) throw new Error('NVIDIA Nemotron output failed schema validation.');
+    return parsed.data;
   }
 
   private async callNemotronWithRetry<T>(
@@ -539,27 +636,13 @@ export class HybridAIProvider implements AIProvider {
     for (let attempt = 0; attempt < 2; attempt++) {
       const attemptMs = Math.min(maxAttemptMs, this.remainingBudgetMs(deadlineAt));
       const controller = new AbortController();
-
       try {
-        const payload = await raceWithAbort(
-          this.fetchNemotronCompletion(endpoint, req, controller.signal),
-          controller,
-          attemptMs,
-          'NVIDIA Nemotron',
-        );
-        const msgObj = payload.choices?.[0]?.message;
-        const content = msgObj?.content?.trim() || msgObj?.reasoning_content?.trim();
-        if (!content) throw new Error('NVIDIA Nemotron returned empty content.');
-
-        const parsed = req.schema.safeParse(extractJsonFromText(content));
-        if (!parsed.success) throw new Error('NVIDIA Nemotron output failed schema validation.');
-        return parsed.data;
+        return await this.executeSingleNemotronAttempt(endpoint, req, attemptMs, controller);
       } catch (err) {
         lastError = err;
         if (isPermanentProviderError(err) || controller.signal.aborted) break;
       }
     }
-
     throw classifyProviderFailure('NVIDIA Nemotron', lastError);
   }
 
@@ -591,7 +674,6 @@ export class HybridAIProvider implements AIProvider {
     });
 
     if (!res.ok) throw new Error(`NVIDIA NIM returned HTTP ${String(res.status)}`);
-
     return readBoundedUtf8Json<NemotronChatResponse>(res, MAX_NIM_RESPONSE_BYTES);
   }
 }

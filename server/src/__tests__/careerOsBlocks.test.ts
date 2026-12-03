@@ -3,7 +3,11 @@ import { describe, expect, it, vi } from 'vitest';
 import { sanitizePiiForAI } from '@nexus/shared';
 import { createApp } from '../app.js';
 import { loadEnv } from '../config/env.js';
-import type { AIProvider, GroundedSearchRequest, StructuredAIRequest } from '../services/aiProvider.js';
+import type {
+  AIProvider,
+  GroundedSearchRequest,
+  StructuredAIRequest,
+} from '../services/aiProvider.js';
 import { AppHttpError } from '../middleware/errorHandler.js';
 
 describe('Phase 1-3 Security, PII Minimization & 8-Block Routes', () => {
@@ -135,7 +139,10 @@ describe('Phase 1-3 Security, PII Minimization & 8-Block Routes', () => {
     const { app } = createApp({
       env: { ...loadEnv(), NODE_ENV: 'test' },
       aiProvider: provider,
-      verifyToken: async (token) => ({ uid: token === 'tok-b' ? 'uid-b' : 'uid-a', isAnonymous: true }),
+      verifyToken: async (token) => ({
+        uid: token === 'tok-b' ? 'uid-b' : 'uid-a',
+        isAnonymous: true,
+      }),
     });
 
     // Unauthenticated rejected
@@ -174,7 +181,9 @@ describe('Phase 1-3 Security, PII Minimization & 8-Block Routes', () => {
     expect(oppRes.status).toBe(200);
     expect(oppRes.body.leads[0].url).toBe('https://developers.google.com/');
     expect(oppRes.body.leads[0].eligibilityNote).toContain('have not been verified');
-    expect(oppRes.body.leads[0].eligibilityNote).not.toBe('Check official site for current student enrollment criteria.');
+    expect(oppRes.body.leads[0].eligibilityNote).not.toBe(
+      'Check official site for current student enrollment criteria.',
+    );
 
     // Identity resume PII scrub + heuristic label
     const idRes = await request(app)
@@ -237,7 +246,8 @@ describe('Phase 1-3 Security, PII Minimization & 8-Block Routes', () => {
       .send({
         roleTitle: 'SDE Intern',
         companyOrOrg: 'TechOrg',
-        jobDescription: 'Build scalable Node.js microservices and write automated Vitest regression suites.',
+        jobDescription:
+          'Build scalable Node.js microservices and write automated Vitest regression suites.',
         profile: {
           fullName: 'Aarav',
           branch: 'CSE',

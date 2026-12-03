@@ -36,7 +36,9 @@ export class TempFileQuotaStore implements QuotaStore {
         return {
           dayKey: parsed.dayKey,
           dayCount: parsed.dayCount,
-          minuteTimestamps: parsed.minuteTimestamps.filter((t): t is number => typeof t === 'number'),
+          minuteTimestamps: parsed.minuteTimestamps.filter(
+            (t): t is number => typeof t === 'number',
+          ),
         };
       }
       return null;

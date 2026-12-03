@@ -1,11 +1,18 @@
+import {
+  inferRequiredSkills,
+  matchSkillEvidence,
+  SKILL_LEVEL_VALUE,
+  type SkillMatchType,
+} from './careerEngine.js';
 import type {
   AdaptiveRoadmap,
+  EngineeringBranch,
   ProjectBlueprint,
   RoadmapNode,
-  SkillLevel,
   StudentProfile,
-  StudentSkill,
 } from './schemas.js';
+
+export type { SkillMatchType } from './careerEngine.js';
 
 export interface ReadinessComponent {
   score: number;
@@ -13,8 +20,6 @@ export interface ReadinessComponent {
   weightedContribution: number;
   detail: string;
 }
-
-export type SkillMatchType = 'exact' | 'partial' | 'none';
 
 export interface SkillGapItem {
   skill: string;
@@ -44,143 +49,31 @@ export interface ReadinessBreakdown {
   };
 }
 
-const LEVEL_VALUE: Record<SkillLevel, number> = {
-  beginner: 1,
-  intermediate: 2,
-  advanced: 3,
-};
+export { inferRequiredSkills };
 
-const DEFAULT_REQUIRED_SKILLS: Record<string, StudentSkill[]> = {
-  backend: [
-    { name: 'Data Structures & Algorithms', level: 'intermediate' },
-    { name: 'TypeScript / Node.js or Java / Go', level: 'intermediate' },
-    { name: 'SQL & Database Design', level: 'intermediate' },
-    { name: 'REST APIs & Authentication', level: 'intermediate' },
-    { name: 'System Design & Caching', level: 'beginner' },
-    { name: 'Docker & Cloud Deployment', level: 'beginner' },
-  ],
-  ai: [
-    { name: 'Python & NumPy/Pandas', level: 'intermediate' },
-    { name: 'Machine Learning Fundamentals', level: 'intermediate' },
-    { name: 'LLM & Prompt Engineering', level: 'intermediate' },
-    { name: 'Data Structures & Algorithms', level: 'intermediate' },
-    { name: 'APIs & Model Serving', level: 'beginner' },
-  ],
-  frontend: [
-    { name: 'TypeScript & Modern JavaScript', level: 'intermediate' },
-    { name: 'React & State Architecture', level: 'intermediate' },
-    { name: 'Accessibility (WCAG) & CSS', level: 'intermediate' },
-    { name: 'Testing (Unit & E2E)', level: 'beginner' },
-    { name: 'Data Structures & Algorithms', level: 'intermediate' },
-  ],
-  embedded: [
-    { name: 'C / Embedded C', level: 'intermediate' },
-    { name: 'Computer Architecture & RTOS', level: 'intermediate' },
-    { name: 'Communication Protocols (I2C/SPI/UART)', level: 'intermediate' },
-    { name: 'Digital Electronics & Debugging', level: 'beginner' },
-  ],
-};
-
-export function inferRequiredSkills(targetCareer: string, explicitSkills?: StudentSkill[]): StudentSkill[] {
-  if (explicitSkills && explicitSkills.length > 0) {
-    return explicitSkills;
-  }
-  const lower = targetCareer.toLowerCase();
-  if (/\b(embed|embedded|vlsi|iot|ece|firmware)\b/.test(lower)) {
-    return DEFAULT_REQUIRED_SKILLS.embedded ?? [];
-  }
-  if (/\b(ai|ml|machine learning|data science|data engineer)\b/.test(lower)) {
-    return DEFAULT_REQUIRED_SKILLS.ai ?? [];
-  }
-  if (/\b(front|frontend|front-end|ui|ux|react)\b/.test(lower)) {
-    return DEFAULT_REQUIRED_SKILLS.frontend ?? [];
-  }
-  return DEFAULT_REQUIRED_SKILLS.backend ?? [];
-}
-
-const STOP_WORDS = new Set(['and', 'or', 'the', 'for', 'with', 'core', 'fundamentals', 'design']);
-
-function tokenizeSkill(text: string): string[] {
-  return text
-    .toLowerCase()
-    .split(/[^a-z0-9+#]+/)
-    .filter((t) => (t.length >= 2 || t === 'c' || t === 'r') && !STOP_WORDS.has(t));
-}
-
-interface SkillMatchResult {
+function computeSkillCoverageMetrics(
+  profile: Pick<StudentProfile, 'currentSkills' | 'targetCareer' | 'requiredSkillsForTarget'> & {
+    branch?: EngineeringBranch;
+  },
+): {
   score: number;
-  matchType: SkillMatchType;
-  matchedFrom?: string;
-}
-
-/**
- * Evaluates student proficiency against a target skill name while distinguishing
- * confirmed exact/full-token proficiency from fractional keyword overlap.
- */
-function matchSkillEvidence(studentSkills: StudentSkill[], requiredName: string): SkillMatchResult {
-  const normReq = requiredName.toLowerCase().trim();
-  const reqTokens = tokenizeSkill(normReq);
-  let bestScore = 0;
-  let bestType: SkillMatchType = 'none';
-  let bestSource: string | undefined;
-
-  for (const s of studentSkills) {
-    const normStudent = s.name.toLowerCase().trim();
-    const levelPoints = LEVEL_VALUE[s.level];
-
-    if (normStudent === normReq) {
-      if (levelPoints >= bestScore) {
-        bestScore = levelPoints;
-        bestType = 'exact';
-        bestSource = `${s.name} (${s.level})`;
-      }
-      continue;
-    }
-
-    if (reqTokens.length === 0) continue;
-    const studentTokenSet = new Set(tokenizeSkill(normStudent));
-    const matchedCount = reqTokens.filter((tok) => studentTokenSet.has(tok)).length;
-
-    if (matchedCount === reqTokens.length && levelPoints >= bestScore) {
-      bestScore = levelPoints;
-      bestType = 'exact';
-      bestSource = `${s.name} (${s.level})`;
-    } else if (matchedCount > 0) {
-      const partial = Number(((levelPoints * matchedCount) / reqTokens.length).toFixed(2));
-      const bounded = Math.min(levelPoints, partial);
-      if (bounded > bestScore) {
-        bestScore = bounded;
-        bestType = 'partial';
-        bestSource = `${s.name} (${s.level})`;
-      }
-    }
-  }
-
-  return {
-    score: bestScore,
-    matchType: bestType,
-    ...(bestSource ? { matchedFrom: bestSource } : {}),
-  };
-}
-
-export function calculateReadiness(params: {
-  profile: Pick<StudentProfile, 'currentSkills' | 'targetCareer' | 'weeklyHoursAvailable' | 'requiredSkillsForTarget'>;
-  roadmap: AdaptiveRoadmap | null;
-  projects: ProjectBlueprint[];
-}): ReadinessBreakdown {
-  const { profile, roadmap, projects } = params;
-  const required = inferRequiredSkills(profile.targetCareer, profile.requiredSkillsForTarget);
-
-  // 1. Skill Coverage (45%)
+  skillGaps: SkillGapItem[];
+  requiredCount: number;
+} {
+  const required = inferRequiredSkills(
+    profile.targetCareer,
+    profile.requiredSkillsForTarget,
+    profile.branch,
+  );
   const skillGaps: SkillGapItem[] = [];
-  let earnedSkillPoints = 0;
+  let earnedPoints = 0;
   let totalTargetPoints = 0;
 
   for (const req of required) {
-    const targetVal = LEVEL_VALUE[req.level];
+    const targetVal = SKILL_LEVEL_VALUE[req.level];
     const match = matchSkillEvidence(profile.currentSkills, req.name);
     totalTargetPoints += targetVal;
-    earnedSkillPoints += Math.min(match.score, targetVal);
+    earnedPoints += Math.min(match.score, targetVal);
 
     const gap = Math.max(0, Number((targetVal - match.score).toFixed(2)));
     if (gap > 0) {
@@ -197,16 +90,17 @@ export function calculateReadiness(params: {
   }
 
   skillGaps.sort((a, b) => b.gap - a.gap || a.currentLevel - b.currentLevel);
+  const score = totalTargetPoints > 0 ? Math.round((earnedPoints / totalTargetPoints) * 100) : 0;
+  return { score, skillGaps, requiredCount: required.length };
+}
 
-  const skillCoverageScore =
-    totalTargetPoints > 0 ? Math.round((earnedSkillPoints / totalTargetPoints) * 100) : 0;
-
-  // 2. Milestone Progress (30%)
-  const nodes: RoadmapNode[] = roadmap?.nodes ?? [];
+function computeMilestoneMetrics(nodes: RoadmapNode[]): {
+  score: number;
+  completedCount: number;
+} {
   const totalHours = nodes.reduce((sum, n) => sum + n.estimatedHours, 0);
-  const completedHours = nodes
-    .filter((n) => n.status === 'completed')
-    .reduce((sum, n) => sum + n.estimatedHours, 0);
+  const completedNodes = nodes.filter((n) => n.status === 'completed');
+  const completedHours = completedNodes.reduce((sum, n) => sum + n.estimatedHours, 0);
   const inProgressPartial = nodes
     .filter((n) => n.status === 'in_progress')
     .reduce((sum, n) => {
@@ -215,65 +109,115 @@ export function calculateReadiness(params: {
       return sum + n.estimatedHours * ratio;
     }, 0);
 
-  const milestoneScore =
-    totalHours > 0 ? Math.min(100, Math.round(((completedHours + inProgressPartial) / totalHours) * 100)) : 0;
+  const score =
+    totalHours > 0
+      ? Math.min(100, Math.round(((completedHours + inProgressPartial) / totalHours) * 100))
+      : 0;
+  return { score, completedCount: completedNodes.length };
+}
 
-  // 3. Project Execution (15%)
+function computeProjectMetrics(
+  projects: ProjectBlueprint[],
+  nodes: RoadmapNode[],
+): {
+  score: number;
+  detail: string;
+} {
   const allMilestones = projects.flatMap((p) => p.milestones);
   const completedProjectMilestones = allMilestones.filter((m) => m.completed).length;
-  const projectRoadmapNodes = nodes.filter((n) => n.category === 'project');
-  const completedProjectNodes = projectRoadmapNodes.filter((n) => n.status === 'completed').length;
+  const projectNodes = nodes.filter((n) => n.category === 'project');
+  const completedProjectNodes = projectNodes.filter((n) => n.status === 'completed').length;
 
-  const totalProjectUnits = allMilestones.length + projectRoadmapNodes.length;
-  const completedProjectUnits = completedProjectMilestones + completedProjectNodes;
-  const projectScore =
-    totalProjectUnits > 0 ? Math.round((completedProjectUnits / totalProjectUnits) * 100) : 0;
+  const totalUnits = allMilestones.length + projectNodes.length;
+  const completedUnits = completedProjectMilestones + completedProjectNodes;
+  const score = totalUnits > 0 ? Math.round((completedUnits / totalUnits) * 100) : 0;
+  const detail =
+    allMilestones.length > 0
+      ? `${String(completedProjectMilestones)}/${String(allMilestones.length)} project milestones completed`
+      : `${String(completedProjectNodes)}/${String(projectNodes.length)} project roadmap nodes done`;
 
-  // 4. Weekly Consistency & Capacity Alignment (10%)
-  // Never award consistency points when zero daily mission steps have been completed.
-  const completedMissionSteps = nodes.reduce(
+  return { score, detail };
+}
+
+function computeConsistencyMetrics(
+  nodes: RoadmapNode[],
+  weeklyHoursAvailable: number,
+): {
+  score: number;
+  completedSteps: number;
+  totalSteps: number;
+} {
+  const completedSteps = nodes.reduce(
     (sum, n) => sum + n.dailyMissionSteps.filter((s) => s.done).length,
     0,
   );
-  const totalMissionSteps = nodes.reduce((sum, n) => sum + n.dailyMissionSteps.length, 0);
-  const stepRatio = totalMissionSteps > 0 ? completedMissionSteps / totalMissionSteps : 0;
-  const capacitySignal = Math.min(1, profile.weeklyHoursAvailable / 15);
-  const consistencyScore =
-    completedMissionSteps === 0 ? 0 : Math.round((stepRatio * 0.7 + capacitySignal * 0.3) * 100);
+  const totalSteps = nodes.reduce((sum, n) => sum + n.dailyMissionSteps.length, 0);
+  const stepRatio = totalSteps > 0 ? completedSteps / totalSteps : 0;
+  const capacitySignal = Math.min(1, weeklyHoursAvailable / 15);
+  // Never award consistency credit when zero daily mission steps have been completed.
+  const score =
+    completedSteps === 0 ? 0 : Math.round((stepRatio * 0.7 + capacitySignal * 0.3) * 100);
+  return { score, completedSteps, totalSteps };
+}
 
-  const weightedSkill = Number((skillCoverageScore * 0.45).toFixed(1));
-  const weightedMilestone = Number((milestoneScore * 0.3).toFixed(1));
-  const weightedProject = Number((projectScore * 0.15).toFixed(1));
-  const weightedConsistency = Number((consistencyScore * 0.1).toFixed(1));
+function pickNextBestStep(nodes: RoadmapNode[]): ReadinessBreakdown['nextBestStep'] {
+  const activeNode =
+    nodes.find((n) => n.status === 'in_progress') ?? nodes.find((n) => n.status === 'available');
 
+  if (activeNode) {
+    const remainingSteps = activeNode.dailyMissionSteps.filter((s) => !s.done).length;
+    return {
+      title: activeNode.title,
+      reason:
+        activeNode.status === 'in_progress'
+          ? `Continue active Week ${String(activeNode.weekNumber)} milestone (${String(remainingSteps)} mission steps left).`
+          : `All prerequisites met for Week ${String(activeNode.weekNumber)} (${String(activeNode.estimatedHours)}h budget).`,
+      nodeId: activeNode.id,
+    };
+  }
+
+  if (nodes.length > 0 && nodes.every((n) => n.status === 'completed')) {
+    return {
+      title: 'Advance to Capstone Portfolio & Mock Interviews',
+      reason:
+        'All current roadmap milestones are completed. Generate a 90-day stretch roadmap or verify projects.',
+    };
+  }
+
+  return {
+    title: 'Generate Your Personalized Adaptive Roadmap',
+    reason: 'Create a 30-day or 90-day skill tree aligned with your weekly hours and target role.',
+  };
+}
+
+/**
+ * Computes transparent, deterministic career readiness planning metrics across skill coverage (45%),
+ * milestone progress (30%), project execution (15%), and mission/capacity consistency (10%).
+ */
+export function calculateReadiness(params: {
+  profile: Pick<
+    StudentProfile,
+    'currentSkills' | 'targetCareer' | 'weeklyHoursAvailable' | 'requiredSkillsForTarget'
+  > & { branch?: EngineeringBranch };
+  roadmap: AdaptiveRoadmap | null;
+  projects: ProjectBlueprint[];
+}): ReadinessBreakdown {
+  const { profile, roadmap, projects } = params;
+  const nodes: RoadmapNode[] = roadmap?.nodes ?? [];
+
+  const skills = computeSkillCoverageMetrics(profile);
+  const milestones = computeMilestoneMetrics(nodes);
+  const project = computeProjectMetrics(projects, nodes);
+  const consistency = computeConsistencyMetrics(nodes, profile.weeklyHoursAvailable);
+
+  const weightedSkill = Number((skills.score * 0.45).toFixed(1));
+  const weightedMilestone = Number((milestones.score * 0.3).toFixed(1));
+  const weightedProject = Number((project.score * 0.15).toFixed(1));
+  const weightedConsistency = Number((consistency.score * 0.1).toFixed(1));
   const overallScore = Math.min(
     100,
     Math.round(weightedSkill + weightedMilestone + weightedProject + weightedConsistency),
   );
-
-  // Next best step recommendation (transparent & deterministic)
-  const activeNode =
-    nodes.find((n) => n.status === 'in_progress') ??
-    nodes.find((n) => n.status === 'available');
-
-  const nextBestStep = activeNode
-    ? {
-        title: activeNode.title,
-        reason:
-          activeNode.status === 'in_progress'
-            ? `Continue active Week ${String(activeNode.weekNumber)} milestone (${String(activeNode.dailyMissionSteps.filter((s) => !s.done).length)} mission steps left).`
-            : `All prerequisites met for Week ${String(activeNode.weekNumber)} (${String(activeNode.estimatedHours)}h budget).`,
-        nodeId: activeNode.id,
-      }
-    : nodes.length > 0 && nodes.every((n) => n.status === 'completed')
-      ? {
-          title: 'Advance to Capstone Portfolio & Mock Interviews',
-          reason: 'All current roadmap milestones are completed. Generate a 90-day stretch roadmap or verify projects.',
-        }
-      : {
-          title: 'Generate Your Personalized Adaptive Roadmap',
-          reason: 'Create a 30-day or 90-day skill tree aligned with your weekly hours and target role.',
-        };
 
   return {
     overallScore,
@@ -282,34 +226,31 @@ export function calculateReadiness(params: {
       'Planning estimate derived transparently from skill coverage (45%), milestone progress (30%), project execution (15%), and mission execution/capacity proxy (10%). Not a guaranteed hiring or career outcome.',
     components: {
       skillCoverage: {
-        score: skillCoverageScore,
+        score: skills.score,
         weight: 0.45,
         weightedContribution: weightedSkill,
-        detail: `${String(required.length - skillGaps.length)}/${String(required.length)} core skills at or near target level`,
+        detail: `${String(skills.requiredCount - skills.skillGaps.length)}/${String(skills.requiredCount)} core skills at or near target level`,
       },
       milestoneProgress: {
-        score: milestoneScore,
+        score: milestones.score,
         weight: 0.3,
         weightedContribution: weightedMilestone,
-        detail: `${String(nodes.filter((n) => n.status === 'completed').length)}/${String(nodes.length)} roadmap nodes completed`,
+        detail: `${String(milestones.completedCount)}/${String(nodes.length)} roadmap nodes completed`,
       },
       projectExecution: {
-        score: projectScore,
+        score: project.score,
         weight: 0.15,
         weightedContribution: weightedProject,
-        detail:
-          allMilestones.length > 0
-            ? `${String(completedProjectMilestones)}/${String(allMilestones.length)} project milestones completed`
-            : `${String(completedProjectNodes)}/${String(projectRoadmapNodes.length)} project roadmap nodes done`,
+        detail: project.detail,
       },
       weeklyConsistency: {
-        score: consistencyScore,
+        score: consistency.score,
         weight: 0.1,
         weightedContribution: weightedConsistency,
-        detail: `${String(completedMissionSteps)}/${String(totalMissionSteps)} mission steps checked · ${String(profile.weeklyHoursAvailable)}h/wk budget proxy`,
+        detail: `${String(consistency.completedSteps)}/${String(consistency.totalSteps)} mission steps checked · ${String(profile.weeklyHoursAvailable)}h/wk budget proxy`,
       },
     },
-    skillGaps,
-    nextBestStep,
+    skillGaps: skills.skillGaps,
+    nextBestStep: pickNextBestStep(nodes),
   };
 }

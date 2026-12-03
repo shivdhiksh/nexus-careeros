@@ -1,11 +1,5 @@
 import { useState } from 'react';
-import {
-  Briefcase,
-  CheckCircle2,
-  ClipboardCheck,
-  Plus,
-  Trash2,
-} from 'lucide-react';
+import { Briefcase, CheckCircle2, ClipboardCheck, Plus, Trash2 } from 'lucide-react';
 import type {
   ApplicationStatus,
   JobsState,
@@ -86,7 +80,8 @@ export function InternshipJobModule({
           <p className="text-sm text-[#A6B0C0] mt-1">
             Paste any real internship or new-grad job description to inspect required skills,
             heuristic role fit, missing prerequisites, and interview preparation steps. NEXUS AI
-            does not verify the posting. Your job description and profile skills are sent to an AI provider; omit personal or confidential information.
+            does not verify the posting. Your job description and profile skills are sent to an AI
+            provider; omit personal or confidential information.
           </p>
         </div>
 
@@ -219,7 +214,9 @@ export function InternshipJobModule({
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
               <div className="p-3 rounded-lg bg-[#12141A] border border-[#2A2F3D]">
-                <div className="font-mono-tech uppercase text-[#A6B0C0] mb-1">Matched vs Missing</div>
+                <div className="font-mono-tech uppercase text-[#A6B0C0] mb-1">
+                  Matched vs Missing
+                </div>
                 <p className="text-emerald-300">
                   Matched: {lastAnalysis.matchedSkills.join(', ') || 'None detected yet'}
                 </p>
@@ -228,7 +225,9 @@ export function InternshipJobModule({
                 </p>
               </div>
               <div className="p-3 rounded-lg bg-[#12141A] border border-[#2A2F3D]">
-                <div className="font-mono-tech uppercase text-[#A6B0C0] mb-1">Preparation Steps</div>
+                <div className="font-mono-tech uppercase text-[#A6B0C0] mb-1">
+                  Preparation Steps
+                </div>
                 <ul className="list-disc pl-4 space-y-1 text-[#EDF0F5]">
                   {lastAnalysis.preparationPlan.map((step) => (
                     <li key={step}>{step}</li>

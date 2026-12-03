@@ -25,11 +25,7 @@ import { z } from 'zod';
 import { getFirebaseClients } from './firebase';
 
 export type CloudSyncState =
-  | 'unsaved_draft'
-  | 'local_only'
-  | 'sync_pending'
-  | 'synced'
-  | 'sync_failed';
+  'unsaved_draft' | 'local_only' | 'sync_pending' | 'synced' | 'sync_failed';
 
 export class CloudSyncPendingError extends Error {
   public readonly code = 'CLOUD_SYNC_PENDING';
@@ -70,8 +66,7 @@ function isPermissionDeniedError(err: unknown): boolean {
   if (!(err instanceof Error)) return false;
   const code = 'code' in err ? (err as { code?: unknown }).code : undefined;
   return (
-    code === 'permission-denied' ||
-    err.message.includes('Missing or insufficient permissions')
+    code === 'permission-denied' || err.message.includes('Missing or insufficient permissions')
   );
 }
 
@@ -208,11 +203,7 @@ function localKey(uid: string, slice: string): string {
   return `nexus_v1:${uid}:${slice}`;
 }
 
-export function readLocalSlice<T>(
-  uid: string,
-  slice: string,
-  schema: z.ZodType<T>,
-): T | null {
+export function readLocalSlice<T>(uid: string, slice: string, schema: z.ZodType<T>): T | null {
   try {
     const raw = window.localStorage.getItem(localKey(uid, slice));
     if (!raw) return null;
@@ -225,10 +216,7 @@ export function readLocalSlice<T>(
 
 export function writeLocalSlice(uid: string, slice: string, value: unknown): void {
   try {
-    window.localStorage.setItem(
-      localKey(uid, slice),
-      JSON.stringify(stripUndefinedDeep(value)),
-    );
+    window.localStorage.setItem(localKey(uid, slice), JSON.stringify(stripUndefinedDeep(value)));
   } catch {
     // Ignore storage quota errors gracefully.
   }
@@ -327,23 +315,127 @@ const CORE_SLICES: WorkspaceSlice[] = ['profile', 'roadmap', 'projects', 'agent'
 const EXTENDED_SLICES: WorkspaceSlice[] = ['learn', 'opportunities', 'identity', 'jobs'];
 const PROJECTS_DOC_SCHEMA = z.object({ items: z.array(ProjectBlueprintSchema) });
 
+function readLocalWorkspaceState(uid: string): CareerWorkspaceState {
+  return {
+    profile: readLocalSlice(uid, 'profile', StudentProfileSchema),
+    roadmap: readLocalSlice(uid, 'roadmap', AdaptiveRoadmapSchema),
+    projects: readLocalSlice(uid, 'projects', z.array(ProjectBlueprintSchema)) ?? [],
+    agentAdvice: readLocalSlice(uid, 'agent', AgentAdviceSessionSchema),
+    githubAnalysis: readLocalSlice(uid, 'github', GitHubPortfolioAnalysisSchema),
+    learnState: readLocalSlice(uid, 'learn', LearnStateSchema),
+    opportunitiesState: readLocalSlice(uid, 'opportunities', OpportunitiesStateSchema),
+    identityState: readLocalSlice(uid, 'identity', IdentityStateSchema),
+    jobsState: readLocalSlice(uid, 'jobs', JobsStateSchema),
+  };
+}
+
+function shouldPreferPendingLocal(
+  pendingSyncSlices: WorkspaceSlice[],
+  slice: WorkspaceSlice,
+  localUpdatedAt: string | undefined,
+  remoteUpdatedAt: string | undefined,
+): boolean {
+  if (!localUpdatedAt || !pendingSyncSlices.includes(slice)) return false;
+  return !remoteUpdatedAt || localUpdatedAt >= remoteUpdatedAt;
+}
+
+function attachLocalAptitude(uid: string, profile: StudentProfile): StudentProfile {
+  if (profile.aptitudeProfile) return profile;
+  const localAptitude = readLocalSlice(uid, 'aptitude', AptitudeProfileSchema);
+  return localAptitude ? { ...profile, aptitudeProfile: localAptitude } : profile;
+}
+
+function resolveSyncedProfile(
+  uid: string,
+  rawProfile: StudentProfile | null,
+  pendingSyncSlices: WorkspaceSlice[],
+): { profile: StudentProfile | null; pendingSyncSlices: WorkspaceSlice[] } {
+  const localProfile = readLocalSlice(uid, 'profile', StudentProfileSchema);
+  const remoteNewer = rawProfile && localProfile && rawProfile.updatedAt > localProfile.updatedAt;
+  const nextPending = remoteNewer
+    ? pendingSyncSlices.filter((s) => s !== 'profile')
+    : pendingSyncSlices;
+  if (remoteNewer) clearPendingSyncSlice(uid, 'profile');
+
+  const preferLocal = shouldPreferPendingLocal(
+    nextPending,
+    'profile',
+    localProfile?.updatedAt,
+    rawProfile?.updatedAt,
+  );
+  const chosen = preferLocal ? localProfile : rawProfile;
+  if (!chosen) return { profile: null, pendingSyncSlices: nextPending };
+  return { profile: attachLocalAptitude(uid, chosen), pendingSyncSlices: nextPending };
+}
+
+function resolveSyncedRoadmap(
+  uid: string,
+  remoteRoadmap: AdaptiveRoadmap | null,
+  pendingSyncSlices: WorkspaceSlice[],
+): AdaptiveRoadmap | null {
+  const localRoadmap = readLocalSlice(uid, 'roadmap', AdaptiveRoadmapSchema);
+  const useLocal =
+    pendingSyncSlices.includes('roadmap') &&
+    localRoadmap &&
+    (!remoteRoadmap || localRoadmap.updatedAt >= remoteRoadmap.updatedAt);
+  if (!useLocal) return remoteRoadmap;
+  return remoteRoadmap ? mergeConcurrentRoadmaps(localRoadmap, remoteRoadmap) : localRoadmap;
+}
+
+function parseExtendedSettledState(
+  uid: string,
+  extendedSettled: PromiseSettledResult<SnapshotLike>[] | null,
+  failedSlices: WorkspaceSlice[],
+  corruptedSlices: WorkspaceSlice[],
+) {
+  let learnState = readLocalSlice(uid, 'learn', LearnStateSchema);
+  let opportunitiesState = readLocalSlice(uid, 'opportunities', OpportunitiesStateSchema);
+  let identityState = readLocalSlice(uid, 'identity', IdentityStateSchema);
+  let jobsState = readLocalSlice(uid, 'jobs', JobsStateSchema);
+
+  if (!extendedSettled) {
+    return { learnState, opportunitiesState, identityState, jobsState };
+  }
+
+  collectRejectedSlices(extendedSettled, EXTENDED_SLICES, failedSlices, true);
+  learnState = parseSettledDoc(
+    extendedSettled[0],
+    'learn',
+    LearnStateSchema,
+    corruptedSlices,
+    learnState,
+  );
+  opportunitiesState = parseSettledDoc(
+    extendedSettled[1],
+    'opportunities',
+    OpportunitiesStateSchema,
+    corruptedSlices,
+    opportunitiesState,
+  );
+  identityState = parseSettledDoc(
+    extendedSettled[2],
+    'identity',
+    IdentityStateSchema,
+    corruptedSlices,
+    identityState,
+  );
+  jobsState = parseSettledDoc(
+    extendedSettled[3],
+    'jobs',
+    JobsStateSchema,
+    corruptedSlices,
+    jobsState,
+  );
+  return { learnState, opportunitiesState, identityState, jobsState };
+}
+
 export async function loadUserWorkspace(
   uid: string,
   mode: 'firebase' | 'local-session',
 ): Promise<WorkspaceLoadResult> {
   if (mode === 'local-session') {
     return {
-      state: {
-        profile: readLocalSlice(uid, 'profile', StudentProfileSchema),
-        roadmap: readLocalSlice(uid, 'roadmap', AdaptiveRoadmapSchema),
-        projects: readLocalSlice(uid, 'projects', z.array(ProjectBlueprintSchema)) ?? [],
-        agentAdvice: readLocalSlice(uid, 'agent', AgentAdviceSessionSchema),
-        githubAnalysis: readLocalSlice(uid, 'github', GitHubPortfolioAnalysisSchema),
-        learnState: readLocalSlice(uid, 'learn', LearnStateSchema),
-        opportunitiesState: readLocalSlice(uid, 'opportunities', OpportunitiesStateSchema),
-        identityState: readLocalSlice(uid, 'identity', IdentityStateSchema),
-        jobsState: readLocalSlice(uid, 'jobs', JobsStateSchema),
-      },
+      state: readLocalWorkspaceState(uid),
       failedSlices: [],
       corruptedSlices: [],
       pendingSyncSlices: [],
@@ -353,17 +445,7 @@ export async function loadUserWorkspace(
   const clients = await getFirebaseClients();
   if (!clients) {
     return {
-      state: {
-        profile: readLocalSlice(uid, 'profile', StudentProfileSchema),
-        roadmap: readLocalSlice(uid, 'roadmap', AdaptiveRoadmapSchema),
-        projects: readLocalSlice(uid, 'projects', z.array(ProjectBlueprintSchema)) ?? [],
-        agentAdvice: readLocalSlice(uid, 'agent', AgentAdviceSessionSchema),
-        githubAnalysis: readLocalSlice(uid, 'github', GitHubPortfolioAnalysisSchema),
-        learnState: readLocalSlice(uid, 'learn', LearnStateSchema),
-        opportunitiesState: readLocalSlice(uid, 'opportunities', OpportunitiesStateSchema),
-        identityState: readLocalSlice(uid, 'identity', IdentityStateSchema),
-        jobsState: readLocalSlice(uid, 'jobs', JobsStateSchema),
-      },
+      state: readLocalWorkspaceState(uid),
       failedSlices: USE_EXTENDED_FIRESTORE
         ? [...CORE_SLICES, ...EXTENDED_SLICES]
         : [...CORE_SLICES],
@@ -374,77 +456,46 @@ export async function loadUserWorkspace(
 
   const { db } = clients;
   const { doc, getDoc } = await import('firebase/firestore/lite');
-
-  const corePromise = Promise.allSettled([
-    getDoc(doc(db, 'users', uid, 'profile', 'current')),
-    getDoc(doc(db, 'users', uid, 'roadmap', 'active')),
-    getDoc(doc(db, 'users', uid, 'projects', 'recommended')),
-    getDoc(doc(db, 'users', uid, 'agent', 'latest')),
-    getDoc(doc(db, 'users', uid, 'github', 'latest')),
+  const [coreSettled, extendedSettled] = await Promise.all([
+    Promise.allSettled([
+      getDoc(doc(db, 'users', uid, 'profile', 'current')),
+      getDoc(doc(db, 'users', uid, 'roadmap', 'active')),
+      getDoc(doc(db, 'users', uid, 'projects', 'recommended')),
+      getDoc(doc(db, 'users', uid, 'agent', 'latest')),
+      getDoc(doc(db, 'users', uid, 'github', 'latest')),
+    ]),
+    USE_EXTENDED_FIRESTORE
+      ? Promise.allSettled([
+          getDoc(doc(db, 'users', uid, 'learn', 'state')),
+          getDoc(doc(db, 'users', uid, 'opportunities', 'tracked')),
+          getDoc(doc(db, 'users', uid, 'identity', 'latest')),
+          getDoc(doc(db, 'users', uid, 'applications', 'tracked')),
+        ])
+      : Promise.resolve(null),
   ]);
 
-  const extendedPromise = USE_EXTENDED_FIRESTORE
-    ? Promise.allSettled([
-        getDoc(doc(db, 'users', uid, 'learn', 'state')),
-        getDoc(doc(db, 'users', uid, 'opportunities', 'tracked')),
-        getDoc(doc(db, 'users', uid, 'identity', 'latest')),
-        getDoc(doc(db, 'users', uid, 'applications', 'tracked')),
-      ])
-    : Promise.resolve(null);
-
-  const [coreSettled, extendedSettled] = await Promise.all([corePromise, extendedPromise]);
   const failedSlices: WorkspaceSlice[] = [];
   const corruptedSlices: WorkspaceSlice[] = [];
-
   collectRejectedSlices(coreSettled, CORE_SLICES, failedSlices);
 
-  const localAptitude = readLocalSlice(uid, 'aptitude', AptitudeProfileSchema);
   const rawProfile = parseSettledDoc(
     coreSettled[0],
     'profile',
     StudentProfileSchema,
     corruptedSlices,
   );
-  let pendingSyncSlices = readPendingSyncSlices(uid);
-  const localProfile = readLocalSlice(uid, 'profile', StudentProfileSchema);
-  const resolvedProfileRaw =
-    pendingSyncSlices.includes('profile') &&
-    localProfile &&
-    (!rawProfile || localProfile.updatedAt >= rawProfile.updatedAt)
-      ? localProfile
-      : rawProfile;
-
-  if (rawProfile && localProfile && rawProfile.updatedAt > localProfile.updatedAt) {
-    clearPendingSyncSlice(uid, 'profile');
-    pendingSyncSlices = pendingSyncSlices.filter((s) => s !== 'profile');
-  }
-
-  const profile: StudentProfile | null = resolvedProfileRaw
-    ? {
-        ...resolvedProfileRaw,
-        ...(resolvedProfileRaw.aptitudeProfile
-          ? {}
-          : localAptitude
-            ? { aptitudeProfile: localAptitude }
-            : {}),
-      }
-    : null;
-
+  const { profile, pendingSyncSlices } = resolveSyncedProfile(
+    uid,
+    rawProfile,
+    readPendingSyncSlices(uid),
+  );
   const remoteRoadmap = parseSettledDoc(
     coreSettled[1],
     'roadmap',
     AdaptiveRoadmapSchema,
     corruptedSlices,
   );
-  const localRoadmap = readLocalSlice(uid, 'roadmap', AdaptiveRoadmapSchema);
-  const roadmap =
-    pendingSyncSlices.includes('roadmap') &&
-    localRoadmap &&
-    (!remoteRoadmap || localRoadmap.updatedAt >= remoteRoadmap.updatedAt)
-      ? remoteRoadmap
-        ? mergeConcurrentRoadmaps(localRoadmap, remoteRoadmap)
-        : localRoadmap
-      : remoteRoadmap;
+  const roadmap = resolveSyncedRoadmap(uid, remoteRoadmap, pendingSyncSlices);
   const projectsDoc = parseSettledDoc(
     coreSettled[2],
     'projects',
@@ -463,43 +514,7 @@ export async function loadUserWorkspace(
     GitHubPortfolioAnalysisSchema,
     corruptedSlices,
   );
-
-  let learnState = readLocalSlice(uid, 'learn', LearnStateSchema);
-  let opportunitiesState = readLocalSlice(uid, 'opportunities', OpportunitiesStateSchema);
-  let identityState = readLocalSlice(uid, 'identity', IdentityStateSchema);
-  let jobsState = readLocalSlice(uid, 'jobs', JobsStateSchema);
-
-  if (extendedSettled) {
-    collectRejectedSlices(extendedSettled, EXTENDED_SLICES, failedSlices, true);
-    learnState = parseSettledDoc(
-      extendedSettled[0],
-      'learn',
-      LearnStateSchema,
-      corruptedSlices,
-      learnState,
-    );
-    opportunitiesState = parseSettledDoc(
-      extendedSettled[1],
-      'opportunities',
-      OpportunitiesStateSchema,
-      corruptedSlices,
-      opportunitiesState,
-    );
-    identityState = parseSettledDoc(
-      extendedSettled[2],
-      'identity',
-      IdentityStateSchema,
-      corruptedSlices,
-      identityState,
-    );
-    jobsState = parseSettledDoc(
-      extendedSettled[3],
-      'jobs',
-      JobsStateSchema,
-      corruptedSlices,
-      jobsState,
-    );
-  }
+  const extended = parseExtendedSettledState(uid, extendedSettled, failedSlices, corruptedSlices);
 
   return {
     state: {
@@ -508,10 +523,7 @@ export async function loadUserWorkspace(
       projects: projectsDoc?.items ?? [],
       agentAdvice,
       githubAnalysis,
-      learnState,
-      opportunitiesState,
-      identityState,
-      jobsState,
+      ...extended,
     },
     failedSlices,
     corruptedSlices,
@@ -548,7 +560,11 @@ export async function saveStudentProfile(
         await setDoc(profileRef, cloudPayload);
         clearPendingSyncSlice(uid, 'profile');
       } catch (err) {
-        if (USE_EXTENDED_FIRESTORE && cloudPayload.aptitudeProfile && isPermissionDeniedError(err)) {
+        if (
+          USE_EXTENDED_FIRESTORE &&
+          cloudPayload.aptitudeProfile &&
+          isPermissionDeniedError(err)
+        ) {
           const legacyPayload: StudentProfile = { ...cloudPayload };
           delete legacyPayload.aptitudeProfile;
           await setDoc(profileRef, legacyPayload);
@@ -628,7 +644,10 @@ async function persistCoreDocSlice<T>(params: {
       if (clients) {
         const { doc, setDoc } = await import('firebase/firestore/lite');
         const payload = params.toCloudPayload ? params.toCloudPayload(valid) : valid;
-        await setDoc(doc(clients.db, 'users', params.uid, params.collectionName, params.docId), payload);
+        await setDoc(
+          doc(clients.db, 'users', params.uid, params.collectionName, params.docId),
+          payload,
+        );
       }
     }
     writeLocalSlice(params.uid, params.slice, valid);

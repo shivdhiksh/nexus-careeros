@@ -1,17 +1,6 @@
 import { useState } from 'react';
-import {
-  CheckCircle2,
-  Circle,
-  Code2,
-  ExternalLink,
-  FolderGit2,
-  Sparkles,
-} from 'lucide-react';
-import type {
-  GitHubPortfolioAnalysis,
-  ProjectBlueprint,
-  StudentProfile,
-} from '@nexus/shared';
+import { CheckCircle2, Circle, Code2, ExternalLink, FolderGit2, Sparkles } from 'lucide-react';
+import type { GitHubPortfolioAnalysis, ProjectBlueprint, StudentProfile } from '@nexus/shared';
 
 interface ProjectIntelligenceProps {
   profile: StudentProfile;
@@ -21,7 +10,11 @@ interface ProjectIntelligenceProps {
   isBusy: boolean;
   onGenerateProjects: () => Promise<void>;
   onToggleMilestone: (projectId: string, milestoneId: string) => Promise<void>;
-  onSaveProjectEvidence: (projectId: string, evidenceUrl: string, evidenceNote: string) => Promise<void>;
+  onSaveProjectEvidence: (
+    projectId: string,
+    evidenceUrl: string,
+    evidenceNote: string,
+  ) => Promise<void>;
   onAnalyzeGitHub: (username: string) => Promise<void>;
 }
 
@@ -36,9 +29,8 @@ export function ProjectIntelligence({
   onSaveProjectEvidence,
   onAnalyzeGitHub,
 }: ProjectIntelligenceProps) {
-  const [githubInput, setGithubInput] = useState(
-    profile.githubUsername ?? githubAnalysis?.username ?? '',
-  );
+  const initialGithub = profile.githubUsername ?? (githubAnalysis ? githubAnalysis.username : '');
+  const [githubInput, setGithubInput] = useState(initialGithub);
   const [evidenceDrafts, setEvidenceDrafts] = useState<
     Record<string, { url: string; note: string }>
   >({});
@@ -273,7 +265,10 @@ export function ProjectIntelligence({
       >
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div>
-            <h2 id="github-intel-heading" className="font-display text-xl font-bold text-[#EDF0F5] flex items-center gap-2">
+            <h2
+              id="github-intel-heading"
+              className="font-display text-xl font-bold text-[#EDF0F5] flex items-center gap-2"
+            >
               <Code2 className="h-5 w-5 text-[#E04F67]" aria-hidden="true" />
               Optional GitHub Portfolio Intelligence
             </h2>
@@ -375,7 +370,10 @@ export function ProjectIntelligence({
                   >
                     <div className="flex items-center justify-between gap-2 text-xs font-semibold text-[#EDF0F5]">
                       <span className="truncate">{repo.name}</span>
-                      <ExternalLink className="h-3 w-3 shrink-0 text-[#A6B0C0]" aria-hidden="true" />
+                      <ExternalLink
+                        className="h-3 w-3 shrink-0 text-[#A6B0C0]"
+                        aria-hidden="true"
+                      />
                     </div>
                     <p className="text-[11px] text-[#A6B0C0] line-clamp-2">{repo.description}</p>
                     <div className="font-mono-tech text-[10px] text-[#FF99AA]">

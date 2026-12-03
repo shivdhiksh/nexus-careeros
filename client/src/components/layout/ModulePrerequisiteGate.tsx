@@ -15,12 +15,27 @@ export interface ModulePrerequisiteGateProps {
   onGenerateRoadmap: (horizonDays: 30 | 90) => Promise<void>;
 }
 
+function StepStatusBadge({ done, activeLabel }: { done: boolean; activeLabel: string }) {
+  return (
+    <span
+      className={`font-mono-tech text-xs px-2 py-0.5 rounded border ${
+        done
+          ? 'border-emerald-700/60 bg-emerald-950/40 text-emerald-300'
+          : 'border-[#9E1B32] bg-[#9E1B32]/20 text-[#FFD6DD]'
+      }`}
+    >
+      {done ? activeLabel : 'Required'}
+    </span>
+  );
+}
+
+/** Accessible prerequisite gate rendered for modules accessed before profile or roadmap setup. */
 export function ModulePrerequisiteGate({
   moduleTitle,
   blockLabel,
   description,
-  requiresProfile,
   requiresRoadmap,
+  requiresProfile,
   hasProfile,
   hasRoadmap,
   isBusy,
@@ -29,6 +44,9 @@ export function ModulePrerequisiteGate({
 }: ModulePrerequisiteGateProps) {
   const needsProfile = requiresProfile && !hasProfile;
   const needsRoadmap = !needsProfile && requiresRoadmap && !hasRoadmap;
+  const heading = needsProfile
+    ? `Initialize Your Student Profile to Unlock ${moduleTitle}`
+    : `Generate an Active Roadmap to Unlock ${moduleTitle}`;
 
   return (
     <section
@@ -47,9 +65,7 @@ export function ModulePrerequisiteGate({
             id="prerequisite-gate-heading"
             className="font-display text-2xl font-bold text-[#EDF0F5]"
           >
-            {needsProfile
-              ? `Initialize Your Student Profile to Unlock ${moduleTitle}`
-              : `Generate an Active Roadmap to Unlock ${moduleTitle}`}
+            {heading}
           </h1>
         </div>
       </div>
@@ -64,30 +80,14 @@ export function ModulePrerequisiteGate({
           <span className="text-[#EDF0F5]">
             1. Student Career Intelligence Profile (Branch, Skills, Target Role & Hours/Week)
           </span>
-          <span
-            className={`font-mono-tech text-xs px-2 py-0.5 rounded border ${
-              hasProfile
-                ? 'border-emerald-700/60 bg-emerald-950/40 text-emerald-300'
-                : 'border-[#9E1B32] bg-[#9E1B32]/20 text-[#FFD6DD]'
-            }`}
-          >
-            {hasProfile ? 'Completed' : 'Required'}
-          </span>
+          <StepStatusBadge done={hasProfile} activeLabel="Completed" />
         </div>
         {requiresRoadmap && (
           <div className="flex items-center justify-between gap-2 text-xs sm:text-sm">
             <span className="text-[#EDF0F5]">
               2. Active 30-Day or 90-Day Adaptive Career Roadmap
             </span>
-            <span
-              className={`font-mono-tech text-xs px-2 py-0.5 rounded border ${
-                hasRoadmap
-                  ? 'border-emerald-700/60 bg-emerald-950/40 text-emerald-300'
-                  : 'border-[#9E1B32] bg-[#9E1B32]/20 text-[#FFD6DD]'
-              }`}
-            >
-              {hasRoadmap ? 'Active' : 'Required'}
-            </span>
+            <StepStatusBadge done={hasRoadmap} activeLabel="Active" />
           </div>
         )}
       </div>

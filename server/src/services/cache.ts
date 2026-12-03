@@ -20,10 +20,7 @@ export class UserScopedCache<T = unknown> {
   }
 
   public buildKey(uid: string, namespace: string, payload: unknown): string {
-    const digest = createHash('sha256')
-      .update(JSON.stringify(payload))
-      .digest('hex')
-      .slice(0, 24);
+    const digest = createHash('sha256').update(JSON.stringify(payload)).digest('hex').slice(0, 24);
     return `${uid}:${namespace}:${digest}`;
   }
 

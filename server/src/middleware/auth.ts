@@ -22,9 +22,9 @@ let cachedAdminApp: App | null = null;
 export function isFirebaseAdminConfigured(env: AppEnv): boolean {
   return Boolean(
     env.FIREBASE_PROJECT_ID ||
-      env.FIREBASE_SERVICE_ACCOUNT_JSON ||
-      env.FIREBASE_AUTH_EMULATOR_HOST ||
-      env.GOOGLE_APPLICATION_CREDENTIALS,
+    env.FIREBASE_SERVICE_ACCOUNT_JSON ||
+    env.FIREBASE_AUTH_EMULATOR_HOST ||
+    env.GOOGLE_APPLICATION_CREDENTIALS,
   );
 }
 

@@ -45,24 +45,18 @@ export function SkillGapChart({ gaps }: SkillGapChartProps) {
   }
 
   return (
-    <div
-      className="space-y-3"
-      role="region"
-      aria-label="Skill gap analysis breakdown"
-    >
+    <div className="space-y-3" role="region" aria-label="Skill gap analysis breakdown">
       {gaps.map((gap) => {
         const currentPct = Math.round((gap.currentLevel / MAX_SKILL_SCALE) * 100);
         const targetPct = Math.round((gap.targetLevel / MAX_SKILL_SCALE) * 100);
         const currentLabel = formatCurrentEvidenceLabel(gap);
         const targetLabel = EXACT_LEVEL_LABELS[gap.targetLevel] ?? 'Target';
         const isPartial =
-          gap.currentLevel > 0 && (gap.matchType === 'partial' || !Number.isInteger(gap.currentLevel));
+          gap.currentLevel > 0 &&
+          (gap.matchType === 'partial' || !Number.isInteger(gap.currentLevel));
 
         return (
-          <div
-            key={gap.skill}
-            className="p-3 rounded-lg bg-[#090A0D]/70 border border-[#2A2F3D]"
-          >
+          <div key={gap.skill} className="p-3 rounded-lg bg-[#090A0D]/70 border border-[#2A2F3D]">
             <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
               <span className="text-sm font-medium text-[#EDF0F5]">{gap.skill}</span>
               <div className="flex items-center gap-2">
@@ -79,7 +73,9 @@ export function SkillGapChart({ gaps }: SkillGapChartProps) {
 
             {isPartial && gap.matchedFrom && (
               <p className="text-[11px] text-[#A6B0C0] mb-1.5">
-                Partial keyword overlap from confirmed <span className="text-[#EDF0F5]">{gap.matchedFrom}</span> (not full sub-skill proficiency).
+                Partial keyword overlap from confirmed{' '}
+                <span className="text-[#EDF0F5]">{gap.matchedFrom}</span> (not full sub-skill
+                proficiency).
               </p>
             )}
 

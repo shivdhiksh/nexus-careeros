@@ -36,6 +36,18 @@ export function toProfileInput(p: StudentProfile): StudentProfileInput {
   };
 }
 
+function finalizeRoadmapNodes(
+  roadmap: AdaptiveRoadmap,
+  updatedNodes: RoadmapNode[],
+): AdaptiveRoadmap {
+  const normalized = normalizeAndValidateRoadmapGraph(updatedNodes, roadmap.weeklyHoursBudget);
+  return {
+    ...roadmap,
+    nodes: normalized.nodes,
+    updatedAt: new Date().toISOString(),
+  };
+}
+
 /** Toggles a daily mission step inside a non-locked roadmap node and re-normalizes DAG locks. */
 export function toggleRoadmapMissionStep(
   roadmap: AdaptiveRoadmap,
@@ -47,11 +59,9 @@ export function toggleRoadmapMissionStep(
     const steps = node.dailyMissionSteps.map((s) =>
       s.id === stepId ? { ...s, done: !s.done } : s,
     );
-    const allDone = steps.every((s) => s.done);
-    const anyDone = steps.some((s) => s.done);
-    const nextStatus: RoadmapNodeStatus = allDone
+    const nextStatus: RoadmapNodeStatus = steps.every((s) => s.done)
       ? 'completed'
-      : anyDone
+      : steps.some((s) => s.done)
         ? 'in_progress'
         : 'available';
 
@@ -65,13 +75,7 @@ export function toggleRoadmapMissionStep(
         : {}),
     };
   });
-
-  const normalized = normalizeAndValidateRoadmapGraph(updatedNodes, roadmap.weeklyHoursBudget);
-  return {
-    ...roadmap,
-    nodes: normalized.nodes,
-    updatedAt: new Date().toISOString(),
-  };
+  return finalizeRoadmapNodes(roadmap, updatedNodes);
 }
 
 /** Updates a roadmap node status directly (omitting completedAt unless completed) and normalizes DAG locks. */
@@ -94,12 +98,93 @@ export function updateRoadmapNodeStatus(
         : {}),
     };
   });
+  return finalizeRoadmapNodes(roadmap, updatedNodes);
+}
 
-  const normalized = normalizeAndValidateRoadmapGraph(updatedNodes, roadmap.weeklyHoursBudget);
+function resolveAddedNodeMeta(
+  horizon: RoadmapNode['horizon'],
+  fallbackSkill: string,
+  targetChange: ProposedRoadmapChange,
+  title: string,
+  proposed: NonNullable<ProposedRoadmapChange['proposedNode']>,
+) {
   return {
-    ...roadmap,
-    nodes: normalized.nodes,
-    updatedAt: new Date().toISOString(),
+    title,
+    description: proposed.description ?? targetChange.rationale,
+    horizon,
+    weekNumber: targetChange.proposedWeek ?? proposed.weekNumber ?? 1,
+    category: proposed.category ?? 'core_skill',
+    skillsTargeted: proposed.skillsTargeted ?? [fallbackSkill],
+    estimatedHours: targetChange.proposedHours ?? proposed.estimatedHours ?? 4,
+    dependencies: proposed.dependencies ?? [],
+    dailyMissionSteps: proposed.dailyMissionSteps ?? [
+      { id: 'step-1', label: `Complete ${title}`, done: false },
+    ],
+  };
+}
+
+function createAddedNode(
+  roadmap: AdaptiveRoadmap,
+  targetCareer: string,
+  changeId: string,
+  targetChange: ProposedRoadmapChange,
+  existingIds: Set<string>,
+): RoadmapNode | null {
+  const proposed = targetChange.proposedNode;
+  const title = proposed?.title;
+  if (!proposed || !title) return null;
+  const horizon: RoadmapNode['horizon'] = roadmap.horizonDays === 30 ? '30_day' : '90_day';
+  const suffix = changeId.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 20);
+  const baseId = proposed.id ?? `agent-node-${suffix}`;
+  const id = existingIds.has(baseId) ? `${baseId}-${suffix}` : baseId;
+  const fallbackSkill = targetCareer || 'Core Skill';
+  return {
+    id,
+    status: 'available',
+    ...resolveAddedNodeMeta(horizon, fallbackSkill, targetChange, title, proposed),
+  };
+}
+
+function applyProposedPatch(
+  node: RoadmapNode,
+  targetChange: ProposedRoadmapChange,
+  patch: NonNullable<ProposedRoadmapChange['proposedNode']>,
+): RoadmapNode {
+  return {
+    ...node,
+    title: patch.title ?? node.title,
+    description: patch.description ?? targetChange.rationale,
+    estimatedHours: targetChange.proposedHours ?? patch.estimatedHours ?? node.estimatedHours,
+    weekNumber: targetChange.proposedWeek ?? patch.weekNumber ?? node.weekNumber,
+    skillsTargeted: patch.skillsTargeted ?? node.skillsTargeted,
+    dailyMissionSteps: patch.dailyMissionSteps ?? node.dailyMissionSteps,
+  };
+}
+
+function replaceExistingNode(
+  node: RoadmapNode,
+  targetChange: ProposedRoadmapChange,
+  removedTitles: string[],
+): RoadmapNode {
+  if (node.id !== targetChange.targetNodeId || node.status === 'completed') return node;
+  removedTitles.push(node.title);
+  const patch = targetChange.proposedNode;
+  if (patch) return applyProposedPatch(node, targetChange, patch);
+  return {
+    ...node,
+    description: targetChange.rationale,
+    estimatedHours: targetChange.proposedHours ?? node.estimatedHours,
+    weekNumber: targetChange.proposedWeek ?? node.weekNumber,
+  };
+}
+
+function adjustExistingNode(node: RoadmapNode, targetChange: ProposedRoadmapChange): RoadmapNode {
+  if (node.id !== targetChange.targetNodeId || node.status === 'completed') return node;
+  return {
+    ...node,
+    ...(targetChange.proposedHours ? { estimatedHours: targetChange.proposedHours } : {}),
+    ...(targetChange.proposedWeek ? { weekNumber: targetChange.proposedWeek } : {}),
+    ...(targetChange.proposedNode?.title ? { title: targetChange.proposedNode.title } : {}),
   };
 }
 
@@ -111,58 +196,22 @@ export function applyAgentProposalToRoadmap(params: {
   targetChange: ProposedRoadmapChange;
 }): AdaptiveRoadmap {
   const { roadmap, targetCareer, changeId, targetChange } = params;
-  let nextNodes: RoadmapNode[] = [...roadmap.nodes];
-  const existingIds = new Set(nextNodes.map((n) => n.id));
+  const existingIds = new Set(roadmap.nodes.map((n) => n.id));
   const removedTitles: string[] = [];
+  let nextNodes = [...roadmap.nodes];
 
-  if (targetChange.action === 'add_node' && targetChange.proposedNode?.title) {
-    const deterministicSuffix = changeId.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 20);
-    const baseId = targetChange.proposedNode.id ?? `agent-node-${deterministicSuffix}`;
-    const uniqueId = existingIds.has(baseId) ? `${baseId}-${deterministicSuffix}` : baseId;
-    const added: RoadmapNode = {
-      id: uniqueId,
-      title: targetChange.proposedNode.title,
-      description: targetChange.proposedNode.description ?? targetChange.rationale,
-      horizon: roadmap.horizonDays === 30 ? '30_day' : '90_day',
-      weekNumber: targetChange.proposedWeek ?? targetChange.proposedNode.weekNumber ?? 1,
-      category: targetChange.proposedNode.category ?? 'core_skill',
-      skillsTargeted: targetChange.proposedNode.skillsTargeted ?? [targetCareer || 'Core Skill'],
-      estimatedHours: targetChange.proposedHours ?? targetChange.proposedNode.estimatedHours ?? 4,
-      dependencies: targetChange.proposedNode.dependencies ?? [],
-      status: 'available',
-      dailyMissionSteps: targetChange.proposedNode.dailyMissionSteps ?? [
-        { id: 'step-1', label: `Complete ${targetChange.proposedNode.title}`, done: false },
-      ],
-    };
-    nextNodes.push(added);
+  if (targetChange.action === 'add_node') {
+    const added = createAddedNode(roadmap, targetCareer, changeId, targetChange, existingIds);
+    if (added) nextNodes.push(added);
   } else if (targetChange.action === 'replace_node' && targetChange.targetNodeId) {
-    nextNodes = nextNodes.map((n) => {
-      if (n.id !== targetChange.targetNodeId || n.status === 'completed') return n;
-      removedTitles.push(n.title);
-      return {
-        ...n,
-        title: targetChange.proposedNode?.title ?? n.title,
-        description: targetChange.proposedNode?.description ?? targetChange.rationale,
-        estimatedHours:
-          targetChange.proposedHours ?? targetChange.proposedNode?.estimatedHours ?? n.estimatedHours,
-        weekNumber: targetChange.proposedWeek ?? targetChange.proposedNode?.weekNumber ?? n.weekNumber,
-        skillsTargeted: targetChange.proposedNode?.skillsTargeted ?? n.skillsTargeted,
-        dailyMissionSteps: targetChange.proposedNode?.dailyMissionSteps ?? n.dailyMissionSteps,
-      };
-    });
+    nextNodes = nextNodes.map((n) => replaceExistingNode(n, targetChange, removedTitles));
   } else if (targetChange.targetNodeId) {
-    nextNodes = nextNodes.map((n) => {
-      if (n.id !== targetChange.targetNodeId || n.status === 'completed') return n;
-      return {
-        ...n,
-        ...(targetChange.proposedHours ? { estimatedHours: targetChange.proposedHours } : {}),
-        ...(targetChange.proposedWeek ? { weekNumber: targetChange.proposedWeek } : {}),
-        ...(targetChange.proposedNode?.title ? { title: targetChange.proposedNode.title } : {}),
-      };
-    });
+    nextNodes = nextNodes.map((n) => adjustExistingNode(n, targetChange));
   }
 
   const normalized = normalizeAndValidateRoadmapGraph(nextNodes, roadmap.weeklyHoursBudget);
+  const addedTitle =
+    targetChange.action === 'add_node' ? targetChange.proposedNode?.title : undefined;
   return {
     ...roadmap,
     nodes: normalized.nodes,
@@ -173,10 +222,7 @@ export function applyAgentProposalToRoadmap(params: {
         trigger: 'agent_patch' as const,
         explanation: `Student accepted AI Agent proposal: ${targetChange.rationale}`,
         preservedCompletedCount: normalized.nodes.filter((n) => n.status === 'completed').length,
-        addedNodeTitles:
-          targetChange.action === 'add_node' && targetChange.proposedNode?.title
-            ? [targetChange.proposedNode.title]
-            : [],
+        addedNodeTitles: addedTitle ? [addedTitle] : [],
         modifiedNodeTitles: targetChange.targetNodeId ? [targetChange.targetNodeId] : [],
         removedNodeTitles: removedTitles,
       },
@@ -197,13 +243,10 @@ export function buildAgentCrossOsContext(params: {
 }): AgentCrossOsContext {
   const { projects, githubAnalysis, learnState, opportunitiesState, identityState, jobsState } =
     params;
-
+  const attempts = learnState.quizAttempts;
   const avgQuizScore =
-    learnState.quizAttempts.length > 0
-      ? Math.round(
-          learnState.quizAttempts.reduce((s, a) => s + a.scorePct, 0) /
-            learnState.quizAttempts.length,
-        )
+    attempts.length > 0
+      ? Math.round(attempts.reduce((s, a) => s + a.scorePct, 0) / attempts.length)
       : 0;
   const savedDeadlines = opportunitiesState.items
     .map((i) => i.deadline)
@@ -221,7 +264,7 @@ export function buildAgentCrossOsContext(params: {
       topLanguages: (githubAnalysis?.topLanguages ?? []).slice(0, 4).map((l) => l.language),
     },
     learningSummary: {
-      quizAttemptsCount: learnState.quizAttempts.length,
+      quizAttemptsCount: attempts.length,
       averageQuizScore: avgQuizScore,
       weakSkills: learnState.weakSkills.slice(0, 6),
     },
@@ -275,10 +318,7 @@ export function withTargetCompletionDate(
   roadmap: AdaptiveRoadmap,
   targetCompletionDate?: string,
 ): AdaptiveRoadmap {
-  const next: AdaptiveRoadmap = {
-    ...roadmap,
-    updatedAt: new Date().toISOString(),
-  };
+  const next: AdaptiveRoadmap = { ...roadmap, updatedAt: new Date().toISOString() };
   if (targetCompletionDate) {
     next.targetCompletionDate = targetCompletionDate;
   } else {

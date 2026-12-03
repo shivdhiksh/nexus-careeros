@@ -3,13 +3,34 @@ import { expect, test } from '@playwright/test';
 
 const DEPENDENT_TABS = [
   { label: 'Career Roadmap', heading: /Initialize Your Student Profile to Unlock Career Roadmap/i },
-  { label: 'Learn & Upskill', heading: /Initialize Your Student Profile to Unlock Learn & Upskill/i },
-  { label: 'Build & Showcase', heading: /Initialize Your Student Profile to Unlock Build & Showcase/i },
-  { label: 'Career Digital Twin', heading: /Initialize Your Student Profile to Unlock Career Digital Twin/i },
-  { label: 'Opportunity Radar', heading: /Initialize Your Student Profile to Unlock Opportunity Radar/i },
-  { label: 'Identity & Interview', heading: /Initialize Your Student Profile to Unlock Identity & Interview/i },
-  { label: 'Internships & Jobs', heading: /Initialize Your Student Profile to Unlock Internships & Jobs/i },
-  { label: 'AI Career Agent', heading: /Initialize Your Student Profile to Unlock AI Career Agent/i },
+  {
+    label: 'Learn & Upskill',
+    heading: /Initialize Your Student Profile to Unlock Learn & Upskill/i,
+  },
+  {
+    label: 'Build & Showcase',
+    heading: /Initialize Your Student Profile to Unlock Build & Showcase/i,
+  },
+  {
+    label: 'Career Digital Twin',
+    heading: /Initialize Your Student Profile to Unlock Career Digital Twin/i,
+  },
+  {
+    label: 'Opportunity Radar',
+    heading: /Initialize Your Student Profile to Unlock Opportunity Radar/i,
+  },
+  {
+    label: 'Identity & Interview',
+    heading: /Initialize Your Student Profile to Unlock Identity & Interview/i,
+  },
+  {
+    label: 'Internships & Jobs',
+    heading: /Initialize Your Student Profile to Unlock Internships & Jobs/i,
+  },
+  {
+    label: 'AI Career Agent',
+    heading: /Initialize Your Student Profile to Unlock AI Career Agent/i,
+  },
 ] as const;
 
 test.describe('NEXUS AI Complete Student Journey & WCAG 2.2 AA Accessibility', () => {
@@ -64,7 +85,9 @@ test.describe('NEXUS AI Complete Student Journey & WCAG 2.2 AA Accessibility', (
     await twinNavBtn.focus();
     await page.keyboard.press('Enter');
     await expect(
-      page.getByRole('heading', { name: /Initialize Your Student Profile to Unlock Career Digital Twin/i }),
+      page.getByRole('heading', {
+        name: /Initialize Your Student Profile to Unlock Career Digital Twin/i,
+      }),
     ).toBeVisible();
 
     const configureBtn = page.getByRole('button', { name: /Configure Student Profile/i });
@@ -122,7 +145,9 @@ test.describe('NEXUS AI Complete Student Journey & WCAG 2.2 AA Accessibility', (
     // 2b. Verify roadmap-dependent modules show actionable roadmap prerequisite gate after onboarding
     await page.getByRole('button', { name: /Career Digital Twin/i }).click();
     await expect(
-      page.getByRole('heading', { name: /Generate an Active Roadmap to Unlock Career Digital Twin/i }),
+      page.getByRole('heading', {
+        name: /Generate an Active Roadmap to Unlock Career Digital Twin/i,
+      }),
     ).toBeVisible();
     await expect(page.getByRole('button', { name: /Generate 90-Day AI Roadmap/i })).toBeVisible();
 
@@ -147,7 +172,9 @@ test.describe('NEXUS AI Complete Student Journey & WCAG 2.2 AA Accessibility', (
     await page.getByRole('button', { name: /Career Digital Twin/i }).click();
     await page.getByRole('button', { name: /Run Digital Twin Simulation/i }).click();
 
-    await expect(page.getByRole('heading', { name: /Before vs\. After Digital Twin Diff/i })).toBeVisible();
+    await expect(
+      page.getByRole('heading', { name: /Before vs\. After Digital Twin Diff/i }),
+    ).toBeVisible();
     await expect(page.getByText(/1 \/ 1 nodes/i)).toBeVisible();
     await page.getByRole('button', { name: /Commit Revised Roadmap/i }).click();
 
@@ -172,7 +199,9 @@ test.describe('NEXUS AI Complete Student Journey & WCAG 2.2 AA Accessibility', (
     await page.getByRole('button', { name: /Identity & Interview/i }).click();
     await page
       .getByLabel(/Paste Resume Text/i)
-      .fill('Built scalable Express TypeScript APIs with PostgreSQL indexing, Zod validation, and Playwright E2E tests.');
+      .fill(
+        'Built scalable Express TypeScript APIs with PostgreSQL indexing, Zod validation, and Playwright E2E tests.',
+      );
     await page.getByRole('button', { name: /Analyze Resume & Identity Alignment/i }).click();
     await expect(page.getByText(/76 \/ 100/i)).toBeVisible();
 
@@ -181,7 +210,9 @@ test.describe('NEXUS AI Complete Student Journey & WCAG 2.2 AA Accessibility', (
     await page.getByLabel(/Company \/ Organization/i).fill('CloudScale Labs');
     await page
       .getByLabel(/Real Job Description Text/i)
-      .fill('Hiring Backend Engineering Intern proficient in Node.js, REST APIs, PostgreSQL indexing, and Docker deployment.');
+      .fill(
+        'Hiring Backend Engineering Intern proficient in Node.js, REST APIs, PostgreSQL indexing, and Docker deployment.',
+      );
     await page.getByRole('button', { name: /Analyze JD & Preparation Plan/i }).click();
     await expect(page.getByText(/74% Heuristic Match/i)).toBeVisible();
 
@@ -216,9 +247,14 @@ test.describe('NEXUS AI Complete Student Journey & WCAG 2.2 AA Accessibility', (
     expect(hasHorizontalOverflow).toBe(false);
 
     // Mobile click on Agent nav item works with zero overflow and opens prerequisite gate
-    await page.getByRole('navigation', { name: 'Career OS modules' }).getByRole('button', { name: /Agent/i }).click();
+    await page
+      .getByRole('navigation', { name: 'Career OS modules' })
+      .getByRole('button', { name: /Agent/i })
+      .click();
     await expect(
-      page.getByRole('heading', { name: /Initialize Your Student Profile to Unlock AI Career Agent/i }),
+      page.getByRole('heading', {
+        name: /Initialize Your Student Profile to Unlock AI Career Agent/i,
+      }),
     ).toBeVisible();
 
     const mobileAxe = await new AxeBuilder({ page })
@@ -284,5 +320,36 @@ test.describe('NEXUS AI Complete Student Journey & WCAG 2.2 AA Accessibility', (
     await expect(page.getByText(/DETERMINISTIC STARTER TEMPLATE · NOT LIVE AI/i)).toBeVisible();
     await page.getByRole('button', { name: /Complete Milestone/i }).click();
     await expect(page.getByText(/1\/5 milestones completed/i)).toBeVisible();
+  });
+
+  test('renders cleanly at tablet viewport (768x1024) with zero overflow and passes WCAG 2.2 AA + reload draft retention', async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 768, height: 1024 });
+    await page.goto('/');
+
+    const nav = page.getByRole('navigation', { name: 'Career OS modules' });
+    await expect(nav).toBeVisible();
+
+    const tabletOverflow = await page.evaluate(() => ({
+      docOverflow: document.documentElement.scrollWidth > document.documentElement.clientWidth,
+      navOverflow:
+        (document.querySelector('nav[aria-label="Career OS modules"]')?.scrollWidth ?? 0) >
+        (document.querySelector('nav[aria-label="Career OS modules"]')?.clientWidth ?? 0),
+    }));
+    expect(tabletOverflow.docOverflow).toBe(false);
+    expect(tabletOverflow.navOverflow).toBe(false);
+
+    // Reload recovery of unsaved onboarding draft
+    await nav.getByRole('button', { name: 'AI Discovery' }).click();
+    await page.getByLabel(/Full Name/i).fill('Tablet Draft Persistence');
+    await page.reload();
+    await nav.getByRole('button', { name: 'AI Discovery' }).click();
+    await expect(page.getByLabel(/Full Name/i)).toHaveValue('Tablet Draft Persistence');
+
+    const tabletAxe = await new AxeBuilder({ page })
+      .withTags(['wcag2a', 'wcag2aa', 'wcag22aa'])
+      .analyze();
+    expect(tabletAxe.violations).toEqual([]);
   });
 });

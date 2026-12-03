@@ -3,9 +3,7 @@ import { createApp } from './app.js';
 const { app, env } = createApp();
 
 const server = app.listen(env.PORT, '0.0.0.0', () => {
-  console.log(
-    `[NEXUS-API] Listening on http://0.0.0.0:${String(env.PORT)} (env=${env.NODE_ENV})`,
-  );
+  console.log(`[NEXUS-API] Listening on http://0.0.0.0:${String(env.PORT)} (env=${env.NODE_ENV})`);
 });
 
 function shutdown(signal: string): void {

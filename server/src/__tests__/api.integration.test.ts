@@ -2,10 +2,17 @@ import request from 'supertest';
 import { describe, expect, it } from 'vitest';
 import { createApp } from '../app.js';
 import { loadEnv } from '../config/env.js';
-import type { AIProvider, GroundedSearchRequest, StructuredAIRequest } from '../services/aiProvider.js';
+import type {
+  AIProvider,
+  GroundedSearchRequest,
+  StructuredAIRequest,
+} from '../services/aiProvider.js';
 import { AppHttpError } from '../middleware/errorHandler.js';
 
-function createStubProvider(options?: { failWithMalformed?: boolean; unavailable?: boolean }): AIProvider {
+function createStubProvider(options?: {
+  failWithMalformed?: boolean;
+  unavailable?: boolean;
+}): AIProvider {
   return {
     isGeminiConfigured: () => !options?.unavailable,
     isNemotronConfigured: () => false,

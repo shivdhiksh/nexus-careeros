@@ -19,33 +19,24 @@ import type { AIProvider } from '../services/aiProvider.js';
 import type { UserScopedCache } from '../services/cache.js';
 import { respondIfCached } from './routeHelpers.js';
 
-const AIResumeOutputSchema = z.object({
-  heuristicCompatibilityScore: z.number().min(0).max(100),
-  strengths: z.array(z.string().max(240)).min(1).max(6),
-  skillAndExperienceGaps: z.array(z.string().max(240)).min(1).max(6),
-  roleSpecificImprovements: z.array(z.string().max(280)).min(2).max(6),
-  portfolioSuggestions: z.array(z.string().max(240)).min(1).max(5),
-  linkedinGuidance: z.object({
-    headlineSuggestion: z.string().max(220),
-    aboutSummaryChecklist: z.array(z.string().max(220)).min(2).max(5),
-  }),
+const AIResumeOutputSchema = ResumeAnalysisResultSchema.omit({
+  heuristicDisclaimer: true,
+  analyzedAt: true,
+  metrics: true,
 });
 
 const AIInterviewQuestionsOutputSchema = z.object({
   questions: z.array(InterviewQuestionSchema).min(3).max(4),
 });
 
-const AIInterviewEvaluateOutputSchema = z.object({
-  heuristicClarityScore: z.number().min(0).max(100),
-  strengths: z.array(z.string().max(240)).min(1).max(4),
-  improvements: z.array(z.string().max(240)).min(1).max(4),
-  modelOutline: z.string().max(500),
+const AIInterviewEvaluateOutputSchema = InterviewFeedbackSchema.omit({
+  id: true,
+  question: true,
+  evaluatedAt: true,
+  metrics: true,
 });
 
-export function createIdentityRouter(params: {
-  aiProvider: AIProvider;
-  cache: UserScopedCache;
-}) {
+export function createIdentityRouter(params: { aiProvider: AIProvider; cache: UserScopedCache }) {
   const router = Router();
 
   router.post(

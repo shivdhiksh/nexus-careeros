@@ -103,9 +103,24 @@ export function createApp(deps: AppDependencies = {}) {
 
   // Authenticated API routes
   const requireAuth = createAuthMiddleware(verifyToken);
-  app.use('/api/profile', requireAuth, aiEndpointLimiter, createProfileRouter({ aiProvider, cache }));
-  app.use('/api/roadmap', requireAuth, aiEndpointLimiter, createRoadmapRouter({ aiProvider, cache }));
-  app.use('/api/projects', requireAuth, aiEndpointLimiter, createProjectsRouter({ aiProvider, cache }));
+  app.use(
+    '/api/profile',
+    requireAuth,
+    aiEndpointLimiter,
+    createProfileRouter({ aiProvider, cache }),
+  );
+  app.use(
+    '/api/roadmap',
+    requireAuth,
+    aiEndpointLimiter,
+    createRoadmapRouter({ aiProvider, cache }),
+  );
+  app.use(
+    '/api/projects',
+    requireAuth,
+    aiEndpointLimiter,
+    createProjectsRouter({ aiProvider, cache }),
+  );
   app.use('/api/agent', requireAuth, aiEndpointLimiter, createAgentRouter({ aiProvider }));
   app.use('/api/learn', requireAuth, aiEndpointLimiter, createLearnRouter({ aiProvider, cache }));
   app.use(
@@ -114,7 +129,12 @@ export function createApp(deps: AppDependencies = {}) {
     aiEndpointLimiter,
     createOpportunitiesRouter({ aiProvider, cache }),
   );
-  app.use('/api/identity', requireAuth, aiEndpointLimiter, createIdentityRouter({ aiProvider, cache }));
+  app.use(
+    '/api/identity',
+    requireAuth,
+    aiEndpointLimiter,
+    createIdentityRouter({ aiProvider, cache }),
+  );
   app.use('/api/jobs', requireAuth, aiEndpointLimiter, createJobsRouter({ aiProvider, cache }));
   app.use(
     '/api/intelligence',
@@ -128,7 +148,10 @@ export function createApp(deps: AppDependencies = {}) {
   const clientDistDir = deps.clientDistDir ?? path.resolve(__dirname, '../../client/dist');
   const indexHtmlPath = path.join(clientDistDir, 'index.html');
   if (fs.existsSync(indexHtmlPath)) {
-    app.use('/assets', express.static(path.join(clientDistDir, 'assets'), { maxAge: '30d', immutable: true }));
+    app.use(
+      '/assets',
+      express.static(path.join(clientDistDir, 'assets'), { maxAge: '30d', immutable: true }),
+    );
     app.use(express.static(clientDistDir, { index: false }));
     app.get(/^\/(?!api\/).*/, (_req, res) => {
       res.sendFile(indexHtmlPath);

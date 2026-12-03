@@ -212,11 +212,7 @@ export function AppShell({
                 type="button"
                 onClick={() => onSelectTab(item.id)}
                 aria-current={isActive ? 'page' : undefined}
-                title={
-                  needsSetup
-                    ? `${item.label} (view setup requirements)`
-                    : item.label
-                }
+                title={needsSetup ? `${item.label} (view setup requirements)` : item.label}
                 className={`inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-md text-xs font-medium whitespace-nowrap transition-colors border cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E04F67] focus-visible:ring-offset-2 focus-visible:ring-offset-[#090A0D] ${
                   isActive
                     ? 'bg-[#9E1B32] border-[#E04F67] text-white'
@@ -245,7 +241,8 @@ export function AppShell({
       <footer className="border-t border-[#2A2F3D] bg-[#090A0D] py-4 px-4 sm:px-6 text-xs text-[#A6B0C0]">
         <div className="max-w-7xl mx-auto flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2">
           <span>
-            NEXUS AI — Adaptive Career OS. Scores are planning estimates, not guaranteed career outcomes.
+            NEXUS AI — Adaptive Career OS. Scores are planning estimates, not guaranteed career
+            outcomes.
           </span>
           <span className="font-mono-tech text-[11px]">
             Session: {uid.slice(0, 12)}… · WCAG 2.2 AA Focus Ready

@@ -1,12 +1,5 @@
 import { useState, type SyntheticEvent } from 'react';
-import {
-  BookmarkPlus,
-  Calendar,
-  ExternalLink,
-  Radar,
-  Search,
-  Trash2,
-} from 'lucide-react';
+import { BookmarkPlus, Calendar, ExternalLink, Radar, Search, Trash2 } from 'lucide-react';
 import type {
   OpportunitiesState,
   OpportunityCategory,
@@ -92,9 +85,9 @@ export function OpportunityRadarModule({
           Hackathons, Scholarships, Open-Source & Developer Events
         </h1>
         <p className="text-sm text-[#A6B0C0] mt-1">
-          Finds search references related to {profile.targetCareer} ({profile.branch}) using Google Search
-          grounding. Search citations may be unrelated or outdated; check official sources for eligibility and deadlines — never
-          fabricated deadlines or synthetic links.
+          Finds search references related to {profile.targetCareer} ({profile.branch}) using Google
+          Search grounding. Search citations may be unrelated or outdated; check official sources
+          for eligibility and deadlines — never fabricated deadlines or synthetic links.
         </p>
 
         <div className="mt-4 flex flex-wrap items-end gap-3">
@@ -321,7 +314,9 @@ export function OpportunityRadarModule({
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="inline-flex items-center gap-1 font-mono-tech text-[11px] text-[#8E98AB]">
                       <Calendar className="h-3 w-3" aria-hidden="true" />
-                      {item.deadline ? `Deadline: ${item.deadline}` : 'No verified deadline entered'}
+                      {item.deadline
+                        ? `Deadline: ${item.deadline}`
+                        : 'No verified deadline entered'}
                     </span>
                     <select
                       aria-label={`Status for ${item.title}`}

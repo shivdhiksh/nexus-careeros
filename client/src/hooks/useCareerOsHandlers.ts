@@ -151,12 +151,7 @@ export function useCareerOsHandlers(
       if (!session) return;
       assertSliceWritable('roadmap');
       try {
-        const saved = await saveActiveRoadmap(
-          session.uid,
-          session.mode,
-          next,
-          expectedUpdatedAt,
-        );
+        const saved = await saveActiveRoadmap(session.uid, session.mode, next, expectedUpdatedAt);
         setRoadmap(saved);
         setPendingSyncSlices((prev) => prev.filter((s) => s !== 'roadmap'));
         return saved;
@@ -323,11 +318,7 @@ export function useCareerOsHandlers(
     }, 'Failed to update milestone status.');
   };
 
-  const handleQuickRecalculate = async (
-    newHours: number,
-    reason: string,
-    useNemotron: boolean,
-  ) => {
+  const handleQuickRecalculate = async (newHours: number, reason: string, useNemotron: boolean) => {
     if (!session || !profile || !roadmap) return;
     setStatusNotice(null);
     await runBusyAction(async () => {
@@ -355,10 +346,7 @@ export function useCareerOsHandlers(
     }, 'Roadmap recalculation failed.');
   };
 
-  const handleSimulateTwin = async (
-    scenario: DigitalTwinScenarioInput,
-    useNemotron: boolean,
-  ) => {
+  const handleSimulateTwin = async (scenario: DigitalTwinScenarioInput, useNemotron: boolean) => {
     if (!session || !profile || !roadmap) return;
     await runBusyAction(async () => {
       const baseInput = toProfileInput(profile);
@@ -697,7 +685,11 @@ export function useCareerOsHandlers(
       );
       setLastMetrics(res.metrics);
       await persistIdentityUpdate(
-        { ...identityState, interviewQuestions: res.questions, updatedAt: new Date().toISOString() },
+        {
+          ...identityState,
+          interviewQuestions: res.questions,
+          updatedAt: new Date().toISOString(),
+        },
         'Generated role-tailored mock interview questions.',
       );
     }, 'Failed to generate interview questions.');
@@ -809,47 +801,63 @@ export function useCareerOsHandlers(
     setSimVerificationNotes(undefined);
   };
 
+  async function syncPendingProfileIfReady(
+    pendingBefore: WorkspaceSlice[],
+    remoteResult: Awaited<ReturnType<typeof ws.hydrateWorkspace>>,
+  ) {
+    if (
+      !session ||
+      !pendingBefore.includes('profile') ||
+      remoteResult.failedSlices.includes('profile')
+    )
+      return;
+    const localProfile = readLocalSlice(session.uid, 'profile', StudentProfileSchema);
+    const remoteProfile = remoteResult.state.profile;
+    const canPush =
+      localProfile && (!remoteProfile || localProfile.updatedAt >= remoteProfile.updatedAt);
+    if (!canPush) return;
+    await saveStudentProfile(session.uid, session.mode, localProfile);
+    setProfile(localProfile);
+  }
+
+  async function syncPendingRoadmapIfReady(
+    pendingBefore: WorkspaceSlice[],
+    remoteResult: Awaited<ReturnType<typeof ws.hydrateWorkspace>>,
+  ) {
+    if (
+      !session ||
+      !pendingBefore.includes('roadmap') ||
+      remoteResult.failedSlices.includes('roadmap')
+    )
+      return;
+    const localRoadmap = readLocalSlice(session.uid, 'roadmap', AdaptiveRoadmapSchema);
+    const remoteRoadmap = remoteResult.state.roadmap;
+    const canPush =
+      localRoadmap && (!remoteRoadmap || localRoadmap.updatedAt >= remoteRoadmap.updatedAt);
+    if (!canPush) return;
+    const merged = await saveActiveRoadmap(
+      session.uid,
+      session.mode,
+      localRoadmap,
+      remoteRoadmap ? remoteRoadmap.updatedAt : undefined,
+    );
+    setRoadmap(merged);
+  }
+
   const handleRetryCloudSync = async () => {
     if (!session) return;
     await runBusyAction(async () => {
       const pendingBefore = [...pendingSyncSlices];
       const remoteResult = await ws.hydrateWorkspace(session);
-
-      if (pendingBefore.includes('profile') && !remoteResult.failedSlices.includes('profile')) {
-        const localProfile = readLocalSlice(session.uid, 'profile', StudentProfileSchema);
-        const remoteProfile = remoteResult.state.profile;
-        if (
-          localProfile &&
-          (!remoteProfile || localProfile.updatedAt >= remoteProfile.updatedAt)
-        ) {
-          await saveStudentProfile(session.uid, session.mode, localProfile);
-          setProfile(localProfile);
-        }
-      }
-
-      if (pendingBefore.includes('roadmap') && !remoteResult.failedSlices.includes('roadmap')) {
-        const localRoadmap = readLocalSlice(session.uid, 'roadmap', AdaptiveRoadmapSchema);
-        const remoteRoadmap = remoteResult.state.roadmap;
-        if (
-          localRoadmap &&
-          (!remoteRoadmap || localRoadmap.updatedAt >= remoteRoadmap.updatedAt)
-        ) {
-          const merged = await saveActiveRoadmap(
-            session.uid,
-            session.mode,
-            localRoadmap,
-            remoteRoadmap?.updatedAt,
-          );
-          setRoadmap(merged);
-        }
-      }
+      await syncPendingProfileIfReady(pendingBefore, remoteResult);
+      await syncPendingRoadmapIfReady(pendingBefore, remoteResult);
 
       const finalResult = await ws.hydrateWorkspace(session);
-      if (
+      const isClean =
         finalResult.failedSlices.length === 0 &&
         finalResult.corruptedSlices.length === 0 &&
-        finalResult.pendingSyncSlices.length === 0
-      ) {
+        finalResult.pendingSyncSlices.length === 0;
+      if (isClean) {
         setErrorBanner(null);
         setStatusNotice('Cloud workspace synchronized cleanly.');
       }

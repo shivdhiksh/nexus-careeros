@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import { Suspense, lazy } from 'react';
 import { calculateReadiness } from '@nexus/shared';
 import { Loader2 } from 'lucide-react';
@@ -129,7 +130,7 @@ const SUSPENSE_FALLBACK = (
 
 /** Renders the active CareerOS module or a clear actionable prerequisite view when setup is needed. */
 export function ModuleRouter({ activeTab, onNavigate, ws, handlers }: ModuleRouterProps) {
-  const { profile, roadmap, projects, isBusy, isInitializing, learnState, opportunitiesState, identityState, jobsState, githubAnalysis, agentAdvice } = ws;
+  const { profile, roadmap, projects, isBusy, isInitializing } = ws;
 
   if (activeTab === 'command') {
     return (
@@ -138,10 +139,10 @@ export function ModuleRouter({ activeTab, onNavigate, ws, handlers }: ModuleRout
         roadmap={roadmap}
         projects={projects}
         liveTrends={handlers.liveTrends}
-        learnAttemptsCount={learnState.quizAttempts.length}
-        savedOpportunitiesCount={opportunitiesState.items.length}
-        resumeScore={identityState.resumeAnalysis?.heuristicCompatibilityScore}
-        applicationsCount={jobsState.applications.length}
+        learnAttemptsCount={ws.learnState.quizAttempts.length}
+        savedOpportunitiesCount={ws.opportunitiesState.items.length}
+        resumeScore={ws.identityState.resumeAnalysis?.heuristicCompatibilityScore}
+        applicationsCount={ws.jobsState.applications.length}
         isBusy={isBusy || isInitializing}
         aiGenerationFailed={handlers.aiGenerationFailed}
         onNavigate={onNavigate}
@@ -153,15 +154,10 @@ export function ModuleRouter({ activeTab, onNavigate, ws, handlers }: ModuleRout
     );
   }
 
-  const missingSkills = profile
-    ? calculateReadiness({ profile, roadmap, projects }).skillGaps.map((g) => g.skill)
-    : [];
-
   const prereq = MODULE_PREREQUISITES[activeTab];
-  const blockedByProfile = Boolean(prereq?.requiresProfile && !profile);
-  const blockedByRoadmap = Boolean(prereq?.requiresRoadmap && !roadmap);
-
-  if (prereq && (blockedByProfile || blockedByRoadmap)) {
+  const blocked =
+    prereq && ((prereq.requiresProfile && !profile) || (prereq.requiresRoadmap && !roadmap));
+  if (prereq && blocked) {
     return (
       <ModulePrerequisiteGate
         moduleId={activeTab}
@@ -182,133 +178,190 @@ export function ModuleRouter({ activeTab, onNavigate, ws, handlers }: ModuleRout
   return (
     <ErrorBoundary>
       <Suspense fallback={SUSPENSE_FALLBACK}>
-        {activeTab === 'profile' && (
-          <ProfileIntake
-            uid={ws.session?.uid ?? ''}
-            existingProfile={profile}
-            syncStatus={ws.profileSyncStatus}
-            isBusy={isBusy}
-            onSaveProfileOnly={handlers.handleSaveProfileOnly}
-            onAnalyzeAndSave={handlers.handleAnalyzeAndSave}
-            onApplyRecommendation={handlers.handleApplyRecommendation}
-            onRetryCloudSync={handlers.handleRetryCloudSync}
-          />
-        )}
-
-        {activeTab === 'roadmap' && profile && (
-          <SkillTreeView
-            roadmap={roadmap}
-            weeklyHoursAvailable={profile.weeklyHoursAvailable}
-            isBusy={isBusy}
-            aiGenerationFailed={handlers.aiGenerationFailed}
-            onGenerateRoadmap={handlers.handleGenerateRoadmap}
-            onLoadStarterTemplate={handlers.handleLoadStarterRoadmap}
-            onUpdateNodeStatus={handlers.handleUpdateNodeStatus}
-            onToggleMissionStep={handlers.handleToggleMissionStep}
-            onQuickRecalculate={handlers.handleQuickRecalculate}
-          />
-        )}
-
-        {activeTab === 'learn' && profile && (
-          <LearnUpskillModule
-            profile={profile}
-            roadmap={roadmap}
-            learnState={learnState}
-            practiceSession={handlers.practiceSession}
-            resourcesSession={handlers.resourcesSession}
-            isBusy={isBusy}
-            onToggleMissionStep={handlers.handleToggleMissionStep}
-            onRequestPractice={handlers.handleRequestPractice}
-            onRecordQuizAttempt={handlers.handleRecordQuizAttempt}
-            onRequestGroundedResources={handlers.handleRequestGroundedResources}
-          />
-        )}
-
-        {activeTab === 'twin' && profile && (
-          <CareerDigitalTwin
-            profile={profile}
-            roadmap={roadmap}
-            projects={projects}
-            simulatedRoadmap={handlers.simulatedRoadmap}
-            simulatedScenario={handlers.simScenario}
-            simulatedVerificationNotes={handlers.simVerificationNotes}
-            isBusy={isBusy}
-            onSimulate={handlers.handleSimulateTwin}
-            onCommitSimulation={handlers.handleCommitSimulation}
-            onDiscardSimulation={handlers.discardSimulation}
-            onNavigate={onNavigate}
-          />
-        )}
-
-        {activeTab === 'projects' && profile && (
-          <ProjectIntelligence
-            profile={profile}
-            projects={projects}
-            githubAnalysis={githubAnalysis}
-            missingSkills={missingSkills}
-            isBusy={isBusy}
-            onGenerateProjects={handlers.handleGenerateProjects}
-            onToggleMilestone={handlers.handleToggleProjectMilestone}
-            onSaveProjectEvidence={handlers.handleSaveProjectEvidence}
-            onAnalyzeGitHub={handlers.handleAnalyzeGitHub}
-          />
-        )}
-
-        {activeTab === 'radar' && profile && (
-          <OpportunityRadarModule
-            profile={profile}
-            opportunitiesState={opportunitiesState}
-            latestDiscovery={handlers.latestDiscovery}
-            isBusy={isBusy}
-            onDiscover={handlers.handleDiscoverOpportunities}
-            onSaveOpportunity={handlers.handleSaveOpportunity}
-            onUpdateStatus={handlers.handleUpdateOpportunityStatus}
-            onDeleteOpportunity={handlers.handleDeleteOpportunity}
-          />
-        )}
-
-        {activeTab === 'identity' && profile && (
-          <ProfessionalIdentityModule
-            profile={profile}
-            identityState={identityState}
-            missingSkills={missingSkills}
-            isBusy={isBusy}
-            onAnalyzeResume={(resumeText) => handlers.handleAnalyzeResume(resumeText, missingSkills)}
-            onGenerateInterviewQuestions={() => handlers.handleGenerateInterviewQuestions(missingSkills)}
-            onEvaluateInterviewAnswer={handlers.handleEvaluateInterviewAnswer}
-          />
-        )}
-
-        {activeTab === 'jobs' && profile && (
-          <InternshipJobModule
-            profile={profile}
-            jobsState={jobsState}
-            isBusy={isBusy}
-            onAnalyzeJob={handlers.handleAnalyzeJob}
-            onSaveApplication={handlers.handleSaveApplication}
-            onUpdateApplicationStatus={handlers.handleUpdateApplicationStatus}
-            onDeleteApplication={handlers.handleDeleteApplication}
-          />
-        )}
-
-        {activeTab === 'agent' && profile && (
-          <CareerAgentPanel
-            profile={profile}
-            roadmap={roadmap}
-            advice={agentAdvice}
-            connectedSummary={[
-              `Skills: ${String(profile.currentSkills.length)}`,
-              `Quizzes: ${String(learnState.quizAttempts.length)}`,
-              `Projects: ${String(projects.length)}`,
-              `Opportunities: ${String(opportunitiesState.items.length)}`,
-              `Applications: ${String(jobsState.applications.length)}`,
-            ]}
-            isBusy={isBusy}
-            onRequestAdvice={handlers.handleRequestAdvice}
-            onRespondToChange={handlers.handleRespondToAgentChange}
-          />
-        )}
+        {renderLazyModule({ activeTab, onNavigate, ws, handlers })}
       </Suspense>
     </ErrorBoundary>
   );
+}
+
+function buildLazyModuleMap({
+  onNavigate,
+  ws,
+  handlers,
+  missingSkills,
+}: {
+  onNavigate: (tab: ActiveTabId) => void;
+  ws: ReturnType<typeof useWorkspaceSession>;
+  handlers: ReturnType<typeof useCareerOsHandlers>;
+  missingSkills: string[];
+}): Record<Exclude<ActiveTabId, 'command'>, () => ReactNode> {
+  const {
+    profile,
+    roadmap,
+    projects,
+    isBusy,
+    learnState,
+    opportunitiesState,
+    identityState,
+    jobsState,
+  } = ws;
+  if (!profile) {
+    return {
+      profile: () => (
+        <ProfileIntake
+          uid={ws.session?.uid ?? ''}
+          existingProfile={null}
+          syncStatus={ws.profileSyncStatus}
+          isBusy={isBusy}
+          onSaveProfileOnly={handlers.handleSaveProfileOnly}
+          onAnalyzeAndSave={handlers.handleAnalyzeAndSave}
+          onApplyRecommendation={handlers.handleApplyRecommendation}
+          onRetryCloudSync={handlers.handleRetryCloudSync}
+        />
+      ),
+      roadmap: () => null,
+      learn: () => null,
+      twin: () => null,
+      projects: () => null,
+      radar: () => null,
+      identity: () => null,
+      jobs: () => null,
+      agent: () => null,
+    };
+  }
+
+  return {
+    profile: () => (
+      <ProfileIntake
+        uid={ws.session?.uid ?? ''}
+        existingProfile={profile}
+        syncStatus={ws.profileSyncStatus}
+        isBusy={isBusy}
+        onSaveProfileOnly={handlers.handleSaveProfileOnly}
+        onAnalyzeAndSave={handlers.handleAnalyzeAndSave}
+        onApplyRecommendation={handlers.handleApplyRecommendation}
+        onRetryCloudSync={handlers.handleRetryCloudSync}
+      />
+    ),
+    roadmap: () => (
+      <SkillTreeView
+        roadmap={roadmap}
+        weeklyHoursAvailable={profile.weeklyHoursAvailable}
+        isBusy={isBusy}
+        aiGenerationFailed={handlers.aiGenerationFailed}
+        onGenerateRoadmap={handlers.handleGenerateRoadmap}
+        onLoadStarterTemplate={handlers.handleLoadStarterRoadmap}
+        onUpdateNodeStatus={handlers.handleUpdateNodeStatus}
+        onToggleMissionStep={handlers.handleToggleMissionStep}
+        onQuickRecalculate={handlers.handleQuickRecalculate}
+      />
+    ),
+    learn: () => (
+      <LearnUpskillModule
+        profile={profile}
+        roadmap={roadmap}
+        learnState={learnState}
+        practiceSession={handlers.practiceSession}
+        resourcesSession={handlers.resourcesSession}
+        isBusy={isBusy}
+        onToggleMissionStep={handlers.handleToggleMissionStep}
+        onRequestPractice={handlers.handleRequestPractice}
+        onRecordQuizAttempt={handlers.handleRecordQuizAttempt}
+        onRequestGroundedResources={handlers.handleRequestGroundedResources}
+      />
+    ),
+    twin: () => (
+      <CareerDigitalTwin
+        profile={profile}
+        roadmap={roadmap}
+        projects={projects}
+        simulatedRoadmap={handlers.simulatedRoadmap}
+        simulatedScenario={handlers.simScenario}
+        simulatedVerificationNotes={handlers.simVerificationNotes}
+        isBusy={isBusy}
+        onSimulate={handlers.handleSimulateTwin}
+        onCommitSimulation={handlers.handleCommitSimulation}
+        onDiscardSimulation={handlers.discardSimulation}
+        onNavigate={onNavigate}
+      />
+    ),
+    projects: () => (
+      <ProjectIntelligence
+        profile={profile}
+        projects={projects}
+        githubAnalysis={ws.githubAnalysis}
+        missingSkills={missingSkills}
+        isBusy={isBusy}
+        onGenerateProjects={handlers.handleGenerateProjects}
+        onToggleMilestone={handlers.handleToggleProjectMilestone}
+        onSaveProjectEvidence={handlers.handleSaveProjectEvidence}
+        onAnalyzeGitHub={handlers.handleAnalyzeGitHub}
+      />
+    ),
+    radar: () => (
+      <OpportunityRadarModule
+        profile={profile}
+        opportunitiesState={opportunitiesState}
+        latestDiscovery={handlers.latestDiscovery}
+        isBusy={isBusy}
+        onDiscover={handlers.handleDiscoverOpportunities}
+        onSaveOpportunity={handlers.handleSaveOpportunity}
+        onUpdateStatus={handlers.handleUpdateOpportunityStatus}
+        onDeleteOpportunity={handlers.handleDeleteOpportunity}
+      />
+    ),
+    identity: () => (
+      <ProfessionalIdentityModule
+        profile={profile}
+        identityState={identityState}
+        missingSkills={missingSkills}
+        isBusy={isBusy}
+        onAnalyzeResume={(resumeText) => handlers.handleAnalyzeResume(resumeText, missingSkills)}
+        onGenerateInterviewQuestions={() =>
+          handlers.handleGenerateInterviewQuestions(missingSkills)
+        }
+        onEvaluateInterviewAnswer={handlers.handleEvaluateInterviewAnswer}
+      />
+    ),
+    jobs: () => (
+      <InternshipJobModule
+        profile={profile}
+        jobsState={jobsState}
+        isBusy={isBusy}
+        onAnalyzeJob={handlers.handleAnalyzeJob}
+        onSaveApplication={handlers.handleSaveApplication}
+        onUpdateApplicationStatus={handlers.handleUpdateApplicationStatus}
+        onDeleteApplication={handlers.handleDeleteApplication}
+      />
+    ),
+    agent: () => (
+      <CareerAgentPanel
+        profile={profile}
+        roadmap={roadmap}
+        advice={ws.agentAdvice}
+        connectedSummary={[
+          `Skills: ${String(profile.currentSkills.length)}`,
+          `Quizzes: ${String(learnState.quizAttempts.length)}`,
+          `Projects: ${String(projects.length)}`,
+          `Opportunities: ${String(opportunitiesState.items.length)}`,
+          `Applications: ${String(jobsState.applications.length)}`,
+        ]}
+        isBusy={isBusy}
+        onRequestAdvice={handlers.handleRequestAdvice}
+        onRespondToChange={handlers.handleRespondToAgentChange}
+      />
+    ),
+  };
+}
+
+function renderLazyModule({ activeTab, onNavigate, ws, handlers }: ModuleRouterProps) {
+  if (activeTab === 'command') return null;
+  const missingSkills = ws.profile
+    ? calculateReadiness({
+        profile: ws.profile,
+        roadmap: ws.roadmap,
+        projects: ws.projects,
+      }).skillGaps.map((g) => g.skill)
+    : [];
+  return buildLazyModuleMap({ onNavigate, ws, handlers, missingSkills })[activeTab]();
 }

@@ -15,6 +15,31 @@ interface Particle {
   crimson: boolean;
 }
 
+function drawOrbitalParticles(
+  ctx: CanvasRenderingContext2D,
+  particles: Particle[],
+  centerX: number,
+  centerY: number,
+  maxRadius: number,
+  isProcessing: boolean,
+  reducedMotion: boolean,
+) {
+  const speedScale = isProcessing ? 2.3 : 1;
+  for (const p of particles) {
+    if (!reducedMotion) {
+      p.angle += p.speed * speedScale;
+    }
+    const r = maxRadius * p.radiusRatio;
+    const x = centerX + Math.cos(p.angle) * r;
+    const y = centerY + Math.sin(p.angle) * r;
+
+    ctx.fillStyle = p.crimson ? 'rgba(224, 79, 103, 0.88)' : 'rgba(237, 240, 245, 0.72)';
+    ctx.beginPath();
+    ctx.arc(x, y, p.size, 0, Math.PI * 2);
+    ctx.fill();
+  }
+}
+
 export function ParticleCore({
   readinessScore,
   isProcessing = false,
@@ -41,7 +66,7 @@ export function ParticleCore({
     const particles: Particle[] = Array.from({ length: 42 }, (_, idx) => ({
       angle: (idx / 42) * Math.PI * 2,
       radiusRatio: 0.44 + ((idx * 17) % 100) / 180,
-      speed: (idx % 2 === 0 ? 1 : -1) * (0.0025 + ((idx % 7) * 0.0007)),
+      speed: (idx % 2 === 0 ? 1 : -1) * (0.0025 + (idx % 7) * 0.0007),
       size: idx % 5 === 0 ? 2.2 : 1.3,
       crimson: idx % 4 === 0,
     }));
@@ -51,8 +76,6 @@ export function ParticleCore({
 
     const drawFrame = () => {
       ctx.clearRect(0, 0, size, size);
-
-      // Subtle concentric intelligence rings
       ctx.strokeStyle = 'rgba(166, 176, 192, 0.14)';
       ctx.lineWidth = 1;
       [0.45, 0.72, 0.96].forEach((ratio) => {
@@ -61,7 +84,6 @@ export function ParticleCore({
         ctx.stroke();
       });
 
-      // Readiness arc in restrained crimson
       const progressAngle = (Math.max(4, readinessScore) / 100) * Math.PI * 2;
       ctx.strokeStyle = isProcessing ? '#E04F67' : '#B81D3A';
       ctx.lineWidth = 2.2;
@@ -69,8 +91,8 @@ export function ParticleCore({
       ctx.arc(cx, cy, maxRadius * 0.96, -Math.PI / 2, -Math.PI / 2 + progressAngle);
       ctx.stroke();
 
-      // Core glow
-      const pulse = reducedMotion ? 1 : 1 + Math.sin(pulsePhase) * (isProcessing ? 0.09 : 0.035);
+      const pulseAmp = isProcessing ? 0.09 : 0.035;
+      const pulse = reducedMotion ? 1 : 1 + Math.sin(pulsePhase) * pulseAmp;
       const grad = ctx.createRadialGradient(cx, cy, 2, cx, cy, maxRadius * 0.42 * pulse);
       grad.addColorStop(0, 'rgba(224, 79, 103, 0.42)');
       grad.addColorStop(0.55, 'rgba(158, 27, 50, 0.14)');
@@ -80,22 +102,7 @@ export function ParticleCore({
       ctx.arc(cx, cy, maxRadius * 0.45, 0, Math.PI * 2);
       ctx.fill();
 
-      // Orbital particles
-      for (const p of particles) {
-        if (!reducedMotion) {
-          p.angle += p.speed * (isProcessing ? 2.3 : 1);
-        }
-        const r = maxRadius * p.radiusRatio;
-        const x = cx + Math.cos(p.angle) * r;
-        const y = cy + Math.sin(p.angle) * r;
-
-        ctx.fillStyle = p.crimson
-          ? 'rgba(224, 79, 103, 0.88)'
-          : 'rgba(237, 240, 245, 0.72)';
-        ctx.beginPath();
-        ctx.arc(x, y, p.size, 0, Math.PI * 2);
-        ctx.fill();
-      }
+      drawOrbitalParticles(ctx, particles, cx, cy, maxRadius, isProcessing, reducedMotion);
 
       if (isProcessing && !reducedMotion && !document.hidden) {
         pulsePhase += 0.08;

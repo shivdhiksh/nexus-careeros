@@ -16,10 +16,7 @@ const AIProjectsResponseSchema = z.object({
   projects: z.array(ProjectBlueprintSchema).min(2).max(4),
 });
 
-export function createProjectsRouter(params: {
-  aiProvider: AIProvider;
-  cache: UserScopedCache;
-}) {
+export function createProjectsRouter(params: { aiProvider: AIProvider; cache: UserScopedCache }) {
   const router = Router();
 
   router.post(

@@ -8,14 +8,15 @@ describe('GitHub Public Portfolio Service & Rate Limit Recovery', () => {
 
   it('returns clear 429 GITHUB_RATE_LIMITED guidance without requiring a private token', async () => {
     const resetEpoch = String(Math.floor(Date.now() / 1000) + 180);
-    const fetchMock = vi.fn(async () =>
-      new Response(JSON.stringify({ message: 'API rate limit exceeded' }), {
-        status: 403,
-        headers: {
-          'x-ratelimit-remaining': '0',
-          'x-ratelimit-reset': resetEpoch,
-        },
-      }),
+    const fetchMock = vi.fn(
+      async () =>
+        new Response(JSON.stringify({ message: 'API rate limit exceeded' }), {
+          status: 403,
+          headers: {
+            'x-ratelimit-remaining': '0',
+            'x-ratelimit-reset': resetEpoch,
+          },
+        }),
     );
     vi.stubGlobal('fetch', fetchMock);
 

@@ -45,6 +45,8 @@ export default tseslint.config(
         'error',
         { ignoreArrowShorthand: true },
       ],
+      complexity: ['error', 10],
+      'max-depth': ['error', 3],
     },
   },
   {
@@ -68,7 +70,15 @@ export default tseslint.config(
     },
   },
   {
-    files: ['**/*.test.ts', '**/*.spec.ts', '**/e2eTestServer.ts', 'vitest.config.ts', 'playwright.config.ts', 'eslint.config.js'],
+    files: [
+      '**/*.test.ts',
+      '**/*.test.tsx',
+      '**/*.spec.ts',
+      '**/e2eTestServer.ts',
+      'vitest.config.ts',
+      'playwright.config.ts',
+      'eslint.config.js',
+    ],
     rules: {
       '@typescript-eslint/no-unsafe-assignment': 'off',
       '@typescript-eslint/no-unsafe-member-access': 'off',
@@ -76,6 +86,8 @@ export default tseslint.config(
       '@typescript-eslint/no-unsafe-return': 'off',
       '@typescript-eslint/no-unsafe-argument': 'off',
       '@typescript-eslint/require-await': 'off',
+      complexity: 'off',
+      'max-depth': 'off',
     },
   }
 );

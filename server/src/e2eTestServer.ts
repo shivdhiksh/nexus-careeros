@@ -2,7 +2,11 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createApp } from './app.js';
 import { loadEnv } from './config/env.js';
-import type { AIProvider, GroundedSearchRequest, StructuredAIRequest } from './services/aiProvider.js';
+import type {
+  AIProvider,
+  GroundedSearchRequest,
+  StructuredAIRequest,
+} from './services/aiProvider.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -112,7 +116,11 @@ const e2eAIProvider: AIProvider = {
             dependencies: ['sql-modeling'],
             status: 'locked',
             dailyMissionSteps: [
-              { id: 'step-4', label: 'Implement Zod schema middleware and unit tests', done: false },
+              {
+                id: 'step-4',
+                label: 'Implement Zod schema middleware and unit tests',
+                done: false,
+              },
             ],
           },
           {
@@ -142,7 +150,11 @@ const e2eAIProvider: AIProvider = {
             dependencies: ['caching-architecture'],
             status: 'locked',
             dailyMissionSteps: [
-              { id: 'step-6', label: 'Build multi-stage Dockerfile and verify /api/health', done: false },
+              {
+                id: 'step-6',
+                label: 'Build multi-stage Dockerfile and verify /api/health',
+                done: false,
+              },
             ],
           },
         ],
@@ -194,7 +206,11 @@ const e2eAIProvider: AIProvider = {
             dependencies: ['sql-modeling'],
             status: 'locked',
             dailyMissionSteps: [
-              { id: 'step-4', label: 'Implement Zod schema middleware and unit tests', done: false },
+              {
+                id: 'step-4',
+                label: 'Implement Zod schema middleware and unit tests',
+                done: false,
+              },
             ],
           },
         ],
@@ -203,9 +219,7 @@ const e2eAIProvider: AIProvider = {
         data: req.schema.parse(payload),
         metrics: {
           provider: req.preferNemotron ? 'nvidia-nemotron' : 'gemini',
-          model: req.preferNemotron
-            ? 'nvidia/llama-3.1-nemotron-70b-instruct'
-            : 'gemini-2.5-flash',
+          model: req.preferNemotron ? 'nvidia/llama-3.1-nemotron-70b-instruct' : 'gemini-2.5-flash',
           latencyMs: 22,
           cacheHit: false,
           fallbackUsed: false,
@@ -240,8 +254,17 @@ const e2eAIProvider: AIProvider = {
               },
             ],
             githubGuidance: {
-              repoStructure: ['src/limiter.ts', 'src/server.ts', 'tests/limiter.test.ts', 'Dockerfile'],
-              readmeChecklist: ['Architecture diagram', 'Load test benchmark table', 'Local setup steps'],
+              repoStructure: [
+                'src/limiter.ts',
+                'src/server.ts',
+                'tests/limiter.test.ts',
+                'Dockerfile',
+              ],
+              readmeChecklist: [
+                'Architecture diagram',
+                'Load test benchmark table',
+                'Local setup steps',
+              ],
               deploymentTarget: 'Google Cloud Run',
             },
           },
@@ -255,8 +278,18 @@ const e2eAIProvider: AIProvider = {
             difficulty: 'foundation',
             estimatedWeeks: 2,
             milestones: [
-              { id: 'pm-3', title: 'JSON Plan Parser', deliverable: 'Typed tree parser', completed: false },
-              { id: 'pm-4', title: 'Interactive Bottleneck UI', deliverable: 'Accessible tree view', completed: false },
+              {
+                id: 'pm-3',
+                title: 'JSON Plan Parser',
+                deliverable: 'Typed tree parser',
+                completed: false,
+              },
+              {
+                id: 'pm-4',
+                title: 'Interactive Bottleneck UI',
+                deliverable: 'Accessible tree view',
+                completed: false,
+              },
             ],
             githubGuidance: {
               repoStructure: ['src/parser.ts', 'src/components/Tree.tsx'],
@@ -298,7 +331,8 @@ const e2eAIProvider: AIProvider = {
           {
             id: 'patch-e2e-1',
             action: 'add_node',
-            rationale: 'Add a focused 3-hour API Security & Rate Limiting drill before Cloud Run deployment.',
+            rationale:
+              'Add a focused 3-hour API Security & Rate Limiting drill before Cloud Run deployment.',
             proposedWeek: 4,
             proposedHours: 3,
             proposedNode: {
@@ -330,14 +364,22 @@ const e2eAIProvider: AIProvider = {
         questions: [
           {
             id: 'lq-1',
-            question: 'Which index structure minimizes range-scan I/O latency in PostgreSQL OLTP workloads?',
-            options: ['B-Tree index', 'Random hash array', 'Unsorted heap log', 'XML document node'],
+            question:
+              'Which index structure minimizes range-scan I/O latency in PostgreSQL OLTP workloads?',
+            options: [
+              'B-Tree index',
+              'Random hash array',
+              'Unsorted heap log',
+              'XML document node',
+            ],
             correctIndex: 0,
-            explanation: 'B-Tree indexes keep sorted key pointers enabling efficient equality and range scans.',
+            explanation:
+              'B-Tree indexes keep sorted key pointers enabling efficient equality and range scans.',
           },
           {
             id: 'lq-2',
-            question: 'Why enforce strict Zod validation at the API boundary before caching or persistence?',
+            question:
+              'Why enforce strict Zod validation at the API boundary before caching or persistence?',
             options: [
               'Only to format error strings',
               'To reject malformed or oversized payloads before touching downstream state',
@@ -345,7 +387,8 @@ const e2eAIProvider: AIProvider = {
               'To avoid database indexing',
             ],
             correctIndex: 1,
-            explanation: 'Boundary schema validation prevents invalid types, unexpected keys, and storage corruption.',
+            explanation:
+              'Boundary schema validation prevents invalid types, unexpected keys, and storage corruption.',
           },
           {
             id: 'lq-3',
@@ -357,7 +400,8 @@ const e2eAIProvider: AIProvider = {
               'Increasing response timeout',
             ],
             correctIndex: 1,
-            explanation: 'Scoping cache keys by verified Firebase UID guarantees strict tenant isolation.',
+            explanation:
+              'Scoping cache keys by verified Firebase UID guarantees strict tenant isolation.',
           },
         ],
         revisionTip: 'Review EXPLAIN ANALYZE output and practice writing bounded TTL middleware.',
@@ -418,19 +462,22 @@ const e2eAIProvider: AIProvider = {
           {
             id: 'iq-1',
             type: 'technical',
-            question: 'How would you prevent N+1 query bottlenecks in an API serving student roadmaps?',
+            question:
+              'How would you prevent N+1 query bottlenecks in an API serving student roadmaps?',
             focusSkill: 'SQL & Database Design',
           },
           {
             id: 'iq-2',
             type: 'system_design',
-            question: 'Design a per-user rate limiter and quota guard for an LLM-backed educational API.',
+            question:
+              'Design a per-user rate limiter and quota guard for an LLM-backed educational API.',
             focusSkill: 'System Design & Caching',
           },
           {
             id: 'iq-3',
             type: 'behavioral',
-            question: 'Tell me about a time a failing production test changed your architectural design.',
+            question:
+              'Tell me about a time a failing production test changed your architectural design.',
             focusSkill: 'Engineering Judgment',
           },
         ],
@@ -451,7 +498,9 @@ const e2eAIProvider: AIProvider = {
       const payload = {
         heuristicClarityScore: 82,
         strengths: ['Clearly structured root cause analysis and concrete mitigation steps.'],
-        improvements: ['Quantify latency or throughput trade-offs using specific workload numbers.'],
+        improvements: [
+          'Quantify latency or throughput trade-offs using specific workload numbers.',
+        ],
         modelOutline:
           'State bottleneck -> propose bounded caching / batch query -> quantify verification metric -> explain failure fallback.',
       };

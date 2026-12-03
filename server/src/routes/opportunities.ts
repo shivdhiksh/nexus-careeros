@@ -52,7 +52,8 @@ export function createOpportunitiesRouter(params: {
         const leads = grounded.sources.map((src) => ({
           title: src.title.slice(0, 160),
           url: src.url,
-          eligibilityNote: 'Eligibility and availability have not been verified. Check the official source.',
+          eligibilityNote:
+            'Eligibility and availability have not been verified. Check the official source.',
           retrievedAt: src.retrievedAt || retrievedAt,
         }));
 

@@ -125,7 +125,12 @@ describe('calculateReadiness', () => {
 describe('normalizeAndValidateRoadmapGraph', () => {
   it('prunes dangling dependencies, breaks cycles, and preserves completed nodes', () => {
     const nodes: RoadmapNode[] = [
-      makeNode({ id: 'a', weekNumber: 1, status: 'completed', dependencies: ['non-existent', 'b'] }),
+      makeNode({
+        id: 'a',
+        weekNumber: 1,
+        status: 'completed',
+        dependencies: ['non-existent', 'b'],
+      }),
       makeNode({ id: 'b', weekNumber: 2, status: 'available', dependencies: ['a'] }),
       makeNode({ id: 'c', weekNumber: 3, status: 'available', dependencies: ['b'] }),
     ];

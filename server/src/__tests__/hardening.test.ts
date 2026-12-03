@@ -12,7 +12,12 @@ import {
 import { createApp } from '../app.js';
 import { loadEnv } from '../config/env.js';
 import { createAuthMiddleware } from '../middleware/auth.js';
-import { HybridAIProvider, type AIProvider, type GroundedSearchRequest, type StructuredAIRequest } from '../services/aiProvider.js';
+import {
+  HybridAIProvider,
+  type AIProvider,
+  type GroundedSearchRequest,
+  type StructuredAIRequest,
+} from '../services/aiProvider.js';
 import { UserScopedCache } from '../services/cache.js';
 
 function makeNode(overrides: Partial<RoadmapNode> & { id: string }): RoadmapNode {
@@ -194,9 +199,11 @@ describe('Rate Limiting & AI Timeout Resilience', () => {
   it('aborts slow AI provider calls on timeout and surfaces 502', async () => {
     const env = { ...loadEnv(), GEMINI_API_KEY: 'fake-key', NVIDIA_API_KEY: '' };
     const provider = new HybridAIProvider(env, 40);
-    const client = (provider as unknown as {
-      geminiClient: { models: { generateContent: () => Promise<unknown> } };
-    }).geminiClient;
+    const client = (
+      provider as unknown as {
+        geminiClient: { models: { generateContent: () => Promise<unknown> } };
+      }
+    ).geminiClient;
 
     vi.spyOn(client.models, 'generateContent').mockImplementation(
       () => new Promise((resolve) => setTimeout(() => resolve({ text: '{"ok":true}' }), 250)),
