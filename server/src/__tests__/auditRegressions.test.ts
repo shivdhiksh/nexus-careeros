@@ -164,7 +164,7 @@ describe('Audit Bug Report Regressions (B-01, H-01..H-03, M-07, M-08, L-01)', ()
               estimatedHours: 5,
               dependencies: idx === 0 ? [] : [`n-${String(idx)}`],
               status: idx === 0 ? 'available' : 'locked',
-              dailyMissionSteps: [{ id: 's1', label: 'Complete task', done: false }],
+              dailyMissionSteps: idx < 2 ? [{ id: 's1', label: 'Complete task', done: false }] : [],
             })),
           }),
           metrics: {
@@ -211,6 +211,7 @@ describe('Audit Bug Report Regressions (B-01, H-01..H-03, M-07, M-08, L-01)', ()
       .send({ profile: SAMPLE_PROFILE, horizonDays: 30 });
     expect(r1.status).toBe(200);
     expect(r1.body.metrics.cacheHit).toBe(false);
+    expect(r1.body.roadmap.nodes[2].dailyMissionSteps).toHaveLength(1);
 
     const r2 = await request(app)
       .post('/api/roadmap/generate')
