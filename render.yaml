@@ -1,0 +1,48 @@
+services:
+  - type: web
+    name: nexus-career-os
+    runtime: node
+    plan: free
+    region: singapore
+    buildCommand: npm ci --include=dev && npm run build
+    startCommand: npm start
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: GEMINI_MODEL
+        value: gemini-3.5-flash-lite
+      - key: GEMINI_RPM_LIMIT
+        value: "5"
+      - key: GEMINI_RPD_LIMIT
+        value: "20"
+      - key: NVIDIA_API_KEY
+        sync: false
+      - key: NVIDIA_BASE_URL
+        value: https://integrate.api.nvidia.com/v1
+      - key: NVIDIA_MODEL
+        value: nvidia/nemotron-3.5-lightning-30b-a3b
+      - key: GITHUB_TOKEN
+        sync: false
+      - key: FIREBASE_PROJECT_ID
+        value: nexus-careeros
+      - key: CLIENT_ORIGIN
+        value: https://nexus-career-os.onrender.com
+      - key: VITE_FIREBASE_API_KEY
+        sync: false
+      - key: VITE_FIREBASE_AUTH_DOMAIN
+        value: nexus-careeros.firebaseapp.com
+      - key: VITE_FIREBASE_PROJECT_ID
+        value: nexus-careeros
+      - key: VITE_FIREBASE_STORAGE_BUCKET
+        value: nexus-careeros.firebasestorage.app
+      - key: VITE_FIREBASE_MESSAGING_SENDER_ID
+        sync: false
+      - key: VITE_FIREBASE_APP_ID
+        sync: false
+      - key: VITE_FIREBASE_MEASUREMENT_ID
+        sync: false
+      - key: VITE_USE_FIREBASE_EMULATOR
+        value: "false"

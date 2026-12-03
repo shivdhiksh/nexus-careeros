@@ -1,0 +1,129 @@
+import type { FirebaseApp } from 'firebase/app';
+import type { Auth, User } from 'firebase/auth';
+import type { Firestore } from 'firebase/firestore/lite';
+
+const firebaseConfig = {
+  apiKey: import.meta.env.VITE_FIREBASE_API_KEY ?? '',
+  authDomain: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN ?? '',
+  projectId: import.meta.env.VITE_FIREBASE_PROJECT_ID ?? '',
+  storageBucket: import.meta.env.VITE_FIREBASE_STORAGE_BUCKET ?? '',
+  messagingSenderId: import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID ?? '',
+  appId: import.meta.env.VITE_FIREBASE_APP_ID ?? '',
+  ...(import.meta.env.VITE_FIREBASE_MEASUREMENT_ID
+    ? { measurementId: import.meta.env.VITE_FIREBASE_MEASUREMENT_ID }
+    : {}),
+};
+
+const useEmulator = import.meta.env.VITE_USE_FIREBASE_EMULATOR === 'true';
+
+export const isFirebaseClientConfigured = Boolean(
+  (firebaseConfig.apiKey && firebaseConfig.projectId) || useEmulator,
+);
+
+let cachedApp: FirebaseApp | null = null;
+let cachedAuth: Auth | null = null;
+let cachedDb: Firestore | null = null;
+let emulatorsConnected = false;
+
+export async function getFirebaseClients(): Promise<{
+  app: FirebaseApp;
+  auth: Auth;
+  db: Firestore;
+} | null> {
+  if (!isFirebaseClientConfigured) return null;
+
+  if (!cachedApp) {
+    const [{ initializeApp, getApps }, { connectAuthEmulator, getAuth }, { connectFirestoreEmulator, getFirestore }] =
+      await Promise.all([
+        import('firebase/app'),
+        import('firebase/auth'),
+        import('firebase/firestore/lite'),
+      ]);
+
+    cachedApp =
+      getApps()[0] ??
+      initializeApp(
+        useEmulator && !firebaseConfig.apiKey
+          ? {
+              apiKey: 'demo-emulator-key',
+              authDomain: 'demo-nexus.firebaseapp.com',
+              projectId: firebaseConfig.projectId || 'demo-nexus',
+            }
+          : firebaseConfig,
+      );
+    cachedAuth = getAuth(cachedApp);
+    cachedDb = getFirestore(cachedApp);
+
+    if (useEmulator && !emulatorsConnected) {
+      connectAuthEmulator(cachedAuth, 'http://127.0.0.1:9099', { disableWarnings: true });
+      connectFirestoreEmulator(cachedDb, '127.0.0.1', 8081);
+      emulatorsConnected = true;
+    }
+  }
+
+  if (!cachedAuth || !cachedDb) return null;
+  return { app: cachedApp, auth: cachedAuth, db: cachedDb };
+}
+
+export interface SessionIdentity {
+  uid: string;
+  isAnonymous: boolean;
+  mode: 'firebase' | 'local-session';
+  getIdToken: () => Promise<string | null>;
+}
+
+const LOCAL_UID_KEY = 'nexus_local_session_uid';
+
+function getOrCreateLocalSessionUid(): string {
+  const existing = window.sessionStorage.getItem(LOCAL_UID_KEY);
+  if (existing) return existing;
+  const created = `local-${crypto.randomUUID()}`;
+  window.sessionStorage.setItem(LOCAL_UID_KEY, created);
+  return created;
+}
+
+export async function initializeAnonymousSession(): Promise<SessionIdentity> {
+  const clients = await getFirebaseClients();
+  if (!clients) {
+    const uid = getOrCreateLocalSessionUid();
+    return {
+      uid,
+      isAnonymous: true,
+      mode: 'local-session',
+      getIdToken: () => Promise.resolve(null),
+    };
+  }
+
+  const { auth } = clients;
+  const { onAuthStateChanged, signInAnonymously } = await import('firebase/auth');
+
+  const user = await new Promise<User>((resolve, reject) => {
+    const unsub = onAuthStateChanged(
+      auth,
+      (currentUser) => {
+        if (currentUser) {
+          unsub();
+          resolve(currentUser);
+        }
+      },
+      (err) => {
+        unsub();
+        reject(err);
+      },
+    );
+
+    if (!auth.currentUser) {
+      signInAnonymously(auth).catch((err: unknown) => {
+        unsub();
+        reject(err instanceof Error ? err : new Error('Anonymous sign-in failed'));
+      });
+    }
+  });
+
+  return {
+    uid: user.uid,
+    isAnonymous: user.isAnonymous,
+    mode: 'firebase',
+    getIdToken: async () => user.getIdToken(),
+  };
+}
