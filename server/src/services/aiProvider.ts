@@ -653,7 +653,8 @@ export class HybridAIProvider implements AIProvider {
               body: JSON.stringify({
                 model: this.env.NVIDIA_MODEL,
                 temperature: req.temperature ?? 0.2,
-                max_tokens: req.maxOutputTokens ?? 2600,
+                max_tokens: Math.max(req.maxOutputTokens ?? 2600, 2800),
+                chat_template_kwargs: { enable_thinking: false },
                 messages: [
                   {
                     role: 'system',
