@@ -14,12 +14,16 @@ export interface ReadinessComponent {
   detail: string;
 }
 
+export type SkillMatchType = 'exact' | 'partial' | 'none';
+
 export interface SkillGapItem {
   skill: string;
   currentLevel: number;
   targetLevel: number;
   gap: number;
   priority: 'critical' | 'high' | 'moderate';
+  matchType?: SkillMatchType;
+  matchedFrom?: string;
 }
 
 export interface ReadinessBreakdown {
@@ -103,29 +107,60 @@ function tokenizeSkill(text: string): string[] {
     .filter((t) => (t.length >= 2 || t === 'c' || t === 'r') && !STOP_WORDS.has(t));
 }
 
-function matchSkillScore(studentSkills: StudentSkill[], requiredName: string): number {
+interface SkillMatchResult {
+  score: number;
+  matchType: SkillMatchType;
+  matchedFrom?: string;
+}
+
+/**
+ * Evaluates student proficiency against a target skill name while distinguishing
+ * confirmed exact/full-token proficiency from fractional keyword overlap.
+ */
+function matchSkillEvidence(studentSkills: StudentSkill[], requiredName: string): SkillMatchResult {
   const normReq = requiredName.toLowerCase().trim();
   const reqTokens = tokenizeSkill(normReq);
-  let best = 0;
+  let bestScore = 0;
+  let bestType: SkillMatchType = 'none';
+  let bestSource: string | undefined;
 
   for (const s of studentSkills) {
     const normStudent = s.name.toLowerCase().trim();
+    const levelPoints = LEVEL_VALUE[s.level];
+
     if (normStudent === normReq) {
-      best = Math.max(best, LEVEL_VALUE[s.level]);
+      if (levelPoints >= bestScore) {
+        bestScore = levelPoints;
+        bestType = 'exact';
+        bestSource = `${s.name} (${s.level})`;
+      }
       continue;
     }
-    const studentTokenSet = new Set(tokenizeSkill(normStudent));
+
     if (reqTokens.length === 0) continue;
+    const studentTokenSet = new Set(tokenizeSkill(normStudent));
     const matchedCount = reqTokens.filter((tok) => studentTokenSet.has(tok)).length;
-    if (matchedCount === reqTokens.length) {
-      best = Math.max(best, LEVEL_VALUE[s.level]);
+
+    if (matchedCount === reqTokens.length && levelPoints >= bestScore) {
+      bestScore = levelPoints;
+      bestType = 'exact';
+      bestSource = `${s.name} (${s.level})`;
     } else if (matchedCount > 0) {
-      // Partial token overlap awards proportional partial credit so missing sub-skills stay visible
-      const partial = Number(((LEVEL_VALUE[s.level] * matchedCount) / reqTokens.length).toFixed(2));
-      best = Math.max(best, Math.min(LEVEL_VALUE[s.level], partial));
+      const partial = Number(((levelPoints * matchedCount) / reqTokens.length).toFixed(2));
+      const bounded = Math.min(levelPoints, partial);
+      if (bounded > bestScore) {
+        bestScore = bounded;
+        bestType = 'partial';
+        bestSource = `${s.name} (${s.level})`;
+      }
     }
   }
-  return best;
+
+  return {
+    score: bestScore,
+    matchType: bestType,
+    ...(bestSource ? { matchedFrom: bestSource } : {}),
+  };
 }
 
 export function calculateReadiness(params: {
@@ -143,18 +178,20 @@ export function calculateReadiness(params: {
 
   for (const req of required) {
     const targetVal = LEVEL_VALUE[req.level];
-    const currentVal = matchSkillScore(profile.currentSkills, req.name);
+    const match = matchSkillEvidence(profile.currentSkills, req.name);
     totalTargetPoints += targetVal;
-    earnedSkillPoints += Math.min(currentVal, targetVal);
+    earnedSkillPoints += Math.min(match.score, targetVal);
 
-    const gap = Math.max(0, targetVal - currentVal);
+    const gap = Math.max(0, Number((targetVal - match.score).toFixed(2)));
     if (gap > 0) {
       skillGaps.push({
         skill: req.name,
-        currentLevel: currentVal,
+        currentLevel: match.score,
         targetLevel: targetVal,
         gap,
-        priority: gap >= 2 ? 'critical' : currentVal === 0 ? 'high' : 'moderate',
+        priority: gap >= 2 ? 'critical' : match.score === 0 ? 'high' : 'moderate',
+        matchType: match.matchType,
+        ...(match.matchedFrom ? { matchedFrom: match.matchedFrom } : {}),
       });
     }
   }

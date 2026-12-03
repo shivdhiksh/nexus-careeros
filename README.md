@@ -73,7 +73,7 @@ flowchart TD
 
 ### Context-Aware Decision-Making Logic (`shared/src/readiness.ts` & `shared/src/roadmapGraph.ts`)
 - **Transparent Readiness Planning Score (`0–100`, Labeled `PLANNING ESTIMATE · NOT A GUARANTEED OUTCOME`):**
-  - **Skill Coverage (45%):** Compares student skills against role requirements (`LEVEL_VALUE`: `beginner=1`, `intermediate=2`, `advanced=3`, token-normalized matching).
+  - **Skill Coverage (45%):** Compares student skills against role requirements (`LEVEL_VALUE`: `beginner=1`, `intermediate=2`, `advanced=3`, token-normalized matching). Distinguishes `exact` vs. `partial` keyword overlap (`Partial (~XX%)` referencing the confirmed user skill rather than misleading `"None"` labels) vs. `none`.
   - **Milestone Progress (30%):** Completed roadmap hours plus fractional `in_progress` credit proportional to checked `dailyMissionSteps`.
   - **Project Execution (15%):** Completed blueprint milestones + completed `project` category roadmap nodes.
   - **Weekly Consistency & Capacity Proxy (10%):** Weighted blend of mission step completion ratio (`70%`) and weekly study budget (`min(1, hours/15)` `30%`) — strictly returns **`0`** whenever zero mission steps have been completed to prevent unearned inflation.
@@ -98,7 +98,7 @@ Instead of destructive roadmap regeneration, the **Career Digital Twin** (`Caree
 
 - **Honest Anti-Hallucination Design:** No fabricated jobs, salaries, or hidden ATS percentages. Search-grounded links display retrieved URLs, timestamps, and explicit verification disclaimers.
 - **Responsive Accessible Navigation & Prerequisite Flows:** All 10 navigation destinations use responsive wrapping with zero horizontal nav overflow and full mouse/touch/keyboard (`Tab`, `Enter`, `Space`) access from startup—never blocked by `disabled` or `cursor-not-allowed` states. Visiting a module before onboarding or roadmap creation renders an actionable prerequisite screen (`ModulePrerequisiteGate`) with direct actions to configure the student profile or generate a roadmap. Code-split route chunks (`15–36 kB` each), non-blocking `<main id="main-content">` rendering, WCAG 2.2 AA contrast & focus rings, `prefers-reduced-motion` support, and verified zero horizontal overflow on desktop (`1280x800`) and mobile (`390x844`).
-- **Graceful Degradation & Queue Safety:** Automatic `localStorage` persistence on local sessions or network interruptions, serialized per-slice Cloud Firestore write queues (`enqueueSliceWrite`) with settled-entry cleanup and rejection isolation (`QUALITY-01`), and explicit `Retry Cloud Sync` banner recovery.
+- **Graceful Degradation, Draft Recovery & Queue Safety:** Automatic `localStorage` draft preservation on `ProfileIntake` across tab switches (`profile_draft`), write-local-first fallback marking `pending_sync` when Firestore writes are temporarily unavailable (`Retry Cloud Sync` without wiping user edits), serialized per-slice Cloud Firestore write queues (`enqueueSliceWrite`) with settled-entry cleanup and rejection isolation (`QUALITY-01`), and an explicit non-AI `Load Offline Starter Plan (Non-AI)` template (`DETERMINISTIC STARTER TEMPLATE · NOT LIVE AI`) offered only when live AI roadmap generation fails.
 
 ---
 
@@ -106,8 +106,8 @@ Instead of destructive roadmap regeneration, the **Career Digital Twin** (`Caree
 
 | Service | Configuration & Purpose | Resilience Controls |
 |---|---|---|
-| **Google Gemini (`@google/genai`)** | `gemini-3.5-flash-lite` primary structured JSON generation + Google Search Grounding (`/api/learn/resources`, `/api/opportunities/discover`, `/api/intelligence/live-trends`). | Server-only `GEMINI_API_KEY`; `TempFileQuotaStore` (`nexus-gemini-quota.json`) enforces free-tier `5 RPM` / `20 RPD` bounds across restarts; concurrency slot cap (`MAX_CONCURRENT_AI = 6`); bounded `AbortController` timeouts. |
-| **NVIDIA Nemotron 3 (NIM API)** | `nvidia/nemotron-3.5-lightning-30b-a3b` fallback & optional verification path (`/chat/completions` with `enable_thinking: false`). | Automatic seamless fallback whenever Gemini reaches quota, times out, or errors; single `raceWithAbort` scope across `fetch` + response body read (512 KB payload cap); parses `content \|\| reasoning_content`. |
+| **Google Gemini (`@google/genai`)** | `gemini-3.5-flash-lite` primary structured JSON generation + Google Search Grounding (`/api/learn/resources`, `/api/opportunities/discover`, `/api/intelligence/live-trends`). | Server-only `GEMINI_API_KEY`; `TempFileQuotaStore` (`nexus-gemini-quota.json`) enforces free-tier `5 RPM` / `20 RPD` bounds across restarts after checking remaining budget; concurrency slot cap (`MAX_CONCURRENT_AI = 6`); bounded primary timeout preserving fallback window. |
+| **NVIDIA Nemotron 3 (NIM API)** | `nvidia/nemotron-3.5-lightning-30b-a3b` fallback & optional verification path (`/chat/completions` with `enable_thinking: false`). | Automatic seamless fallback whenever Gemini reaches quota, times out, or errors; single `raceWithAbort` scope across `fetch` + incremental UTF-8 stream reader (`readBoundedUtf8Json`, 512 KB cap); parses `content \|\| reasoning_content`. |
 | **Firebase Auth & Cloud Firestore** | Client Anonymous Auth (`await auth.authStateReady()`), `firebase/firestore/lite` HTTP persistence, and server `firebase-admin` JWT verification. | `firestore.rules` enforces `request.auth.uid == userId`, per-document key allowlists, payload caps (`<= 30`), and final default-deny; `VITE_ENABLE_EXTENDED_FIRESTORE=true` activates cloud sync for all extended modules (`learn`, `opportunities`, `identity`, `applications`). |
 
 ---
@@ -142,8 +142,8 @@ npm start         # Serves built API + SPA on PORT (default 8080)
 ```bash
 npm run lint          # Builds @nexus/shared declarations + ESLint strict TS & jsx-a11y
 npm run typecheck     # Typechecks shared, server, and client
-npm test              # Runs Vitest suite (11 files, 49 tests)
-npm run test:e2e      # Runs Playwright E2E + Axe WCAG 2.2 AA suite
+npm test              # Runs Vitest suite (11 files, 53 tests)
+npm run test:e2e      # Runs Playwright E2E + Axe WCAG 2.2 AA suite (4 specs)
 npm run verify:live   # Isolated verification of Gemini, Nemotron, and Firebase Admin
 npm run audit:deps    # Runs npm audit --omit=dev
 ```
@@ -179,8 +179,8 @@ npm run audit:deps    # Runs npm audit --omit=dev
 
 - **Lint (`npm run lint`):** Passed (`0` errors, `0` warnings).
 - **Typecheck (`npm run typecheck`):** Passed (`@nexus/shared`, `@nexus/server`, `@nexus/client`).
-- **Vitest (`npm test`):** **11/11 files, 49/49 tests passed** (readiness math, DAG validation, client roadmap/agent state transitions, GitHub 429 rate-limit recovery, concurrent write-queue serialization/cleanup/no unhandled rejections, `undefined` sanitization, PII scrubbing, quota/cache/rate-limit/CORS isolation, fallback timeout bounds, all 8-block routes, and static `firestore.rules` checks).
-- **Playwright + Axe (`npm run test:e2e`):** **3/3 specs passed** against isolated `e2eTestServer.ts` (all 10 nav tabs reachable via keyboard `Tab`/`Enter`/`Space` & mouse before onboarding with zero nav overflow or `not-allowed` cursors, post-profile pre-roadmap prerequisite gates, full 8-block student journey, WCAG 2.2 AA zero-violation scans, and `390x844` mobile navigation + overflow check).
+- **Vitest (`npm test`):** **11/11 files, 53/53 tests passed** (readiness math & partial skill-match evidence, DAG topological validation, client roadmap/agent state transitions, GitHub 429 rate-limit recovery, concurrent write-queue serialization/cleanup/no unhandled rejections, profile draft & offline sync-pending recovery, incremental streaming body limits, budget-before-quota checks, primary-to-fallback latency budgeting, PII scrubbing, rate-limit/CORS isolation, all 8-block routes, and static `firestore.rules` checks).
+- **Playwright + Axe (`npm run test:e2e`):** **4/4 specs passed** against isolated `e2eTestServer.ts` (all 10 nav tabs reachable via keyboard `Tab`/`Enter`/`Space` & mouse before onboarding with zero nav overflow or `not-allowed` cursors, post-profile pre-roadmap prerequisite gates, full 8-block student journey, WCAG 2.2 AA zero-violation scans, `390x844` mobile navigation + overflow check, and `LIVE-01/02/03` profile draft retention, partial skill overlap formatting, and explicit non-AI starter fallback under simulated `504`).
 - **Lighthouse (`http://localhost:8080` production build):** Accessibility **100**, SEO **100**, Best Practices **96**, Performance **80**.
 - **Live Production Verification (`https://nexus-careeros.onrender.com`):**
   - Extended bundle verification (`VITE_ENABLE_EXTENDED_FIRESTORE=true` confirmed active in `/assets/index-Bg6AjfAl.js`).

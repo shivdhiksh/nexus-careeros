@@ -53,14 +53,55 @@ export interface AIProvider {
 }
 
 const DEFAULT_TIMEOUT_MS = 28_000;
-const PRIMARY_ATTEMPT_CAP_MS = 18_000;
-const FALLBACK_RESERVE_MIN_MS = 40_000;
+const PRIMARY_ATTEMPT_CAP_MS = 15_000;
+const FALLBACK_RESERVE_MIN_MS = 56_000;
+const FALLBACK_ATTEMPT_MIN_MS = 38_000;
 const SINGLE_PROVIDER_MIN_MS = 30_000;
 const MIN_REMAINING_BUDGET_MS = 250;
 const MAX_CONCURRENT_AI = 6;
 const MAX_NIM_RESPONSE_BYTES = 512_000;
 const MAX_GROUNDING_SOURCES = 8;
 const ONE_MINUTE_MS = 60_000;
+
+/**
+ * Reads an HTTP response body incrementally up to `maxBytes` UTF-8 bytes without buffering
+ * unbounded upstream payloads into memory first. Cancels the stream immediately on overflow.
+ */
+export async function readBoundedUtf8Json<T>(res: Response, maxBytes: number): Promise<T> {
+  if (res.body && typeof res.body.getReader === 'function') {
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder('utf-8');
+    const chunks: string[] = [];
+    let totalBytes = 0;
+
+    try {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        totalBytes += value.byteLength;
+        if (totalBytes > maxBytes) {
+          await reader.cancel().catch(() => undefined);
+          throw new Error('NVIDIA Nemotron response exceeded payload size limit.');
+        }
+        chunks.push(decoder.decode(value, { stream: true }));
+      }
+      chunks.push(decoder.decode());
+      return JSON.parse(chunks.join('')) as T;
+    } finally {
+      reader.releaseLock();
+    }
+  }
+
+  if (typeof res.text === 'function') {
+    const rawBody = await res.text();
+    if (Buffer.byteLength(rawBody, 'utf8') > maxBytes) {
+      throw new Error('NVIDIA Nemotron response exceeded payload size limit.');
+    }
+    return JSON.parse(rawBody) as T;
+  }
+
+  return (await res.json()) as T;
+}
 
 interface NemotronChatResponse {
   choices?: Array<{
@@ -146,6 +187,11 @@ export class HybridAIProvider implements AIProvider {
     return { allowed: true };
   }
 
+  private reserveGeminiQuotaWithinBudget(deadlineAt: number): { allowed: true } | { allowed: false; reason: string } {
+    this.remainingBudgetMs(deadlineAt);
+    return this.reserveGeminiQuota();
+  }
+
   private remainingBudgetMs(deadlineAt: number): number {
     const remaining = deadlineAt - Date.now();
     if (remaining <= MIN_REMAINING_BUDGET_MS) {
@@ -215,7 +261,7 @@ export class HybridAIProvider implements AIProvider {
     maxAttemptMs: number,
     fallbackReason?: string,
   ): Promise<StructuredAIResponse<T>> {
-    const quota = this.reserveGeminiQuota();
+    const quota = this.reserveGeminiQuotaWithinBudget(deadlineAt);
     if (!quota.allowed) {
       throw new AppHttpError(429, 'GEMINI_QUOTA_REACHED', quota.reason);
     }
@@ -234,14 +280,17 @@ export class HybridAIProvider implements AIProvider {
     const hasSecondaryFallback = req.preferNemotron
       ? this.isGeminiConfigured()
       : this.isNemotronConfigured();
-    const deadlineAt =
-      startedAt +
-      (hasSecondaryFallback
+    const totalBudgetMs = hasSecondaryFallback
+      ? this.timeoutMs >= 15_000
         ? Math.max(this.timeoutMs * 2 + 2000, FALLBACK_RESERVE_MIN_MS)
-        : Math.max(this.timeoutMs + 2000, SINGLE_PROVIDER_MIN_MS));
+        : this.timeoutMs * 2 + 2000
+      : Math.max(this.timeoutMs + 2000, SINGLE_PROVIDER_MIN_MS);
+    const deadlineAt = startedAt + totalBudgetMs;
     const primaryAttemptCapMs = hasSecondaryFallback
       ? Math.min(this.timeoutMs, PRIMARY_ATTEMPT_CAP_MS)
       : this.timeoutMs;
+    const fallbackAttemptCapMs =
+      this.timeoutMs >= 15_000 ? Math.max(this.timeoutMs, FALLBACK_ATTEMPT_MIN_MS) : this.timeoutMs;
 
     try {
       if (req.preferNemotron) {
@@ -254,7 +303,7 @@ export class HybridAIProvider implements AIProvider {
             req,
             deadlineAt,
             startedAt,
-            this.timeoutMs,
+            fallbackAttemptCapMs,
             'GEMINI_API_KEY not configured; served via NVIDIA Nemotron.',
           );
         }
@@ -265,14 +314,14 @@ export class HybridAIProvider implements AIProvider {
         );
       }
 
-      const quota = this.reserveGeminiQuota();
+      const quota = this.reserveGeminiQuotaWithinBudget(deadlineAt);
       if (!quota.allowed) {
         if (this.isNemotronConfigured()) {
           return await this.runNemotronStructured(
             req,
             deadlineAt,
             startedAt,
-            this.timeoutMs,
+            fallbackAttemptCapMs,
             `${quota.reason} Routed to NVIDIA Nemotron.`,
           );
         }
@@ -288,16 +337,23 @@ export class HybridAIProvider implements AIProvider {
       } catch (err) {
         if (!this.isNemotronConfigured()) throw err;
         console.warn(
-          `[AI-FALLBACK] op=${req.operation} Gemini->Nemotron reason=${redactSensitiveText(err instanceof Error ? err.message : 'failed')}`,
+          `[AI-FALLBACK] op=${req.operation} Gemini->Nemotron elapsedMs=${String(Date.now() - startedAt)} reason=${redactSensitiveText(err instanceof Error ? err.message : 'failed')}`,
         );
         return await this.runNemotronStructured(
           req,
           deadlineAt,
           startedAt,
-          this.timeoutMs,
+          fallbackAttemptCapMs,
           'Primary AI unavailable; seamlessly served via NVIDIA Nemotron.',
         );
       }
+    } catch (err) {
+      if (err instanceof AppHttpError && err.statusCode === 504) {
+        console.warn(
+          `[AI-TIMEOUT] op=${req.operation} elapsedMs=${String(Date.now() - startedAt)} msg=${redactSensitiveText(err.message)}`,
+        );
+      }
+      throw err;
     } finally {
       release();
     }
@@ -429,14 +485,14 @@ export class HybridAIProvider implements AIProvider {
 
     let lastError: unknown;
     for (let attempt = 0; attempt < 2; attempt++) {
+      const attemptMs = Math.min(maxAttemptMs, this.remainingBudgetMs(deadlineAt));
       if (attempt > 0) {
-        const retryQuota = this.reserveGeminiQuota();
+        const retryQuota = this.reserveGeminiQuotaWithinBudget(deadlineAt);
         if (!retryQuota.allowed) {
           throw new AppHttpError(429, 'GEMINI_QUOTA_REACHED', retryQuota.reason);
         }
       }
 
-      const attemptMs = Math.min(maxAttemptMs, this.remainingBudgetMs(deadlineAt));
       const controller = new AbortController();
 
       try {
@@ -522,7 +578,7 @@ export class HybridAIProvider implements AIProvider {
       body: JSON.stringify({
         model: this.env.NVIDIA_MODEL,
         temperature: req.temperature ?? 0.2,
-        max_tokens: Math.max(req.maxOutputTokens ?? 2600, 2800),
+        max_tokens: Math.min(Math.max(req.maxOutputTokens ?? 2000, 1600), 2800),
         chat_template_kwargs: { enable_thinking: false },
         messages: [
           {
@@ -536,14 +592,6 @@ export class HybridAIProvider implements AIProvider {
 
     if (!res.ok) throw new Error(`NVIDIA NIM returned HTTP ${String(res.status)}`);
 
-    if (typeof res.text === 'function') {
-      const rawBody = await res.text();
-      if (rawBody.length > MAX_NIM_RESPONSE_BYTES) {
-        throw new Error('NVIDIA Nemotron response exceeded payload size limit.');
-      }
-      return JSON.parse(rawBody) as NemotronChatResponse;
-    }
-
-    return (await res.json()) as NemotronChatResponse;
+    return readBoundedUtf8Json<NemotronChatResponse>(res, MAX_NIM_RESPONSE_BYTES);
   }
 }

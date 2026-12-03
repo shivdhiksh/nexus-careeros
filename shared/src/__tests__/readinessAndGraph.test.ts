@@ -89,20 +89,36 @@ describe('calculateReadiness', () => {
     expect(result.components.skillCoverage.score).toBeGreaterThan(0);
   });
 
-  it('awards partial credit for partial skill overlap (M-01)', () => {
+  it('awards partial credit for partial skill overlap (M-01) and labels matchType/matchedFrom (LIVE-03)', () => {
     const result = calculateReadiness({
       profile: {
         targetCareer: 'Backend Engineer',
         weeklyHoursAvailable: 12,
         currentSkills: [{ name: 'SQL', level: 'intermediate' }],
-        requiredSkillsForTarget: [{ name: 'SQL & Database Design', level: 'intermediate' }],
+        requiredSkillsForTarget: [
+          { name: 'SQL', level: 'intermediate' },
+          { name: 'SQL & Database Design', level: 'intermediate' },
+          { name: 'Docker & Containerization', level: 'intermediate' },
+        ],
       },
       roadmap: null,
       projects: [],
     });
 
-    expect(result.skillGaps).toHaveLength(1);
-    expect(result.skillGaps[0]?.currentLevel).toBeLessThan(2);
+    const exact = result.skillGaps.find((g) => g.skill === 'SQL');
+    const partial = result.skillGaps.find((g) => g.skill === 'SQL & Database Design');
+    const absent = result.skillGaps.find((g) => g.skill === 'Docker & Containerization');
+
+    expect(exact).toBeUndefined();
+    expect(partial).toBeDefined();
+    expect(partial?.matchType).toBe('partial');
+    expect(partial?.matchedFrom).toBe('SQL (intermediate)');
+    expect(partial?.currentLevel).toBeGreaterThan(0);
+    expect(partial?.currentLevel).toBeLessThan(2);
+
+    expect(absent).toBeDefined();
+    expect(absent?.matchType).toBe('none');
+    expect(absent?.currentLevel).toBe(0);
   });
 });
 

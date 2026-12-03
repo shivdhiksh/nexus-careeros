@@ -16,18 +16,15 @@ const STATUS_PRIORITY: Record<RoadmapNode['status'], number> = {
   locked: 0,
 };
 
-/**
- * Validates roadmap DAG integrity:
- * 1. Deduplicates nodes sharing the same ID (keeping highest progress state).
- * 2. Prunes references to non-existent node IDs or self-dependencies.
- * 3. Detects and breaks dependency cycles using DFS colors so the tree stays acyclic.
- * 4. Recomputes `locked` vs `available` statuses while strictly preserving `completed` and `in_progress`.
- * 5. Orders nodes topologically (prerequisites before dependents, tie-broken by weekNumber and id).
- */
-export function normalizeAndValidateRoadmapGraph(
-  inputNodes: RoadmapNode[],
-  weeklyHoursAvailable: number,
-): GraphValidationResult {
+const MIN_WEEKLY_HOURS_FOR_ESTIMATE = 2;
+const UNVISITED = 0;
+const VISITING = 1;
+const VISITED = 2;
+
+function deduplicateNodes(inputNodes: RoadmapNode[]): {
+  uniqueNodes: RoadmapNode[];
+  duplicateIdsRemoved: string[];
+} {
   const dedupedMap = new Map<string, RoadmapNode>();
   const duplicateIdsRemoved: string[] = [];
 
@@ -43,13 +40,17 @@ export function normalizeAndValidateRoadmapGraph(
     }
   }
 
-  const uniqueNodes = [...dedupedMap.values()];
+  return { uniqueNodes: [...dedupedMap.values()], duplicateIdsRemoved };
+}
+
+function pruneDanglingAndClone(uniqueNodes: RoadmapNode[]): {
+  nodes: RoadmapNode[];
+  prunedDanglingDependencies: string[];
+} {
   const idSet = new Set(uniqueNodes.map((n) => n.id));
   const prunedDanglingDependencies: string[] = [];
-  const removedCycles: string[] = [];
 
-  // Deep clone and prune dangling/self dependencies
-  const nodes: RoadmapNode[] = uniqueNodes.map((node) => {
+  const nodes = uniqueNodes.map((node) => {
     const validDeps: string[] = [];
     for (const dep of node.dependencies) {
       if (dep === node.id || !idSet.has(dep)) {
@@ -66,48 +67,50 @@ export function normalizeAndValidateRoadmapGraph(
     };
   });
 
-  const byId = new Map<string, RoadmapNode>(nodes.map((n) => [n.id, n]));
+  return { nodes, prunedDanglingDependencies };
+}
 
-  // DFS cycle detection and breaking (0 = unvisited, 1 = visiting, 2 = visited)
-  const color = new Map<string, 0 | 1 | 2>();
+function breakDependencyCycles(nodes: RoadmapNode[], byId: Map<string, RoadmapNode>): string[] {
+  const removedCycles: string[] = [];
+  const color = new Map<string, typeof UNVISITED | typeof VISITING | typeof VISITED>();
   for (const node of nodes) {
-    color.set(node.id, 0);
+    color.set(node.id, UNVISITED);
   }
 
   function dfs(nodeId: string): void {
-    color.set(nodeId, 1);
+    color.set(nodeId, VISITING);
     const node = byId.get(nodeId);
     if (!node) return;
 
     const keptDeps: string[] = [];
     for (const depId of node.dependencies) {
-      const depColor = color.get(depId) ?? 0;
-      if (depColor === 1) {
+      const depColor = color.get(depId) ?? UNVISITED;
+      if (depColor === VISITING) {
         removedCycles.push(`${nodeId}->${depId}`);
         continue;
       }
       keptDeps.push(depId);
-      if (depColor === 0) {
+      if (depColor === UNVISITED) {
         dfs(depId);
       }
     }
     node.dependencies = keptDeps;
-    color.set(nodeId, 2);
+    color.set(nodeId, VISITED);
   }
 
   for (const node of nodes) {
-    if (color.get(node.id) === 0) {
+    if (color.get(node.id) === UNVISITED) {
       dfs(node.id);
     }
   }
 
-  // Recompute status transitions cleanly without ever losing completed achievements
-  const completedIds = new Set(nodes.filter((n) => n.status === 'completed').map((n) => n.id));
+  return removedCycles;
+}
 
+function recomputeNodeLocks(nodes: RoadmapNode[]): void {
+  const completedIds = new Set(nodes.filter((n) => n.status === 'completed').map((n) => n.id));
   for (const node of nodes) {
-    if (node.status === 'completed') {
-      continue;
-    }
+    if (node.status === 'completed') continue;
     const depsSatisfied = node.dependencies.every((depId) => completedIds.has(depId));
     if (!depsSatisfied) {
       node.status = 'locked';
@@ -115,10 +118,12 @@ export function normalizeAndValidateRoadmapGraph(
       node.status = 'available';
     }
   }
+}
 
-  // Kahn's topological sort (prerequisites always precede dependents; tie-break by weekNumber, id)
+function topologicalSortNodes(nodes: RoadmapNode[], byId: Map<string, RoadmapNode>): RoadmapNode[] {
   const inDegree = new Map<string, number>();
   const dependents = new Map<string, string[]>();
+
   for (const node of nodes) {
     inDegree.set(node.id, node.dependencies.length);
     for (const dep of node.dependencies) {
@@ -130,11 +135,13 @@ export function normalizeAndValidateRoadmapGraph(
 
   const ready: RoadmapNode[] = nodes.filter((n) => (inDegree.get(n.id) ?? 0) === 0);
   const sortedNodes: RoadmapNode[] = [];
+
   while (ready.length > 0) {
     ready.sort((a, b) => a.weekNumber - b.weekNumber || a.id.localeCompare(b.id));
     const current = ready.shift();
     if (!current) break;
     sortedNodes.push(current);
+
     for (const childId of dependents.get(current.id) ?? []) {
       const nextDeg = (inDegree.get(childId) ?? 1) - 1;
       inDegree.set(childId, nextDeg);
@@ -145,12 +152,34 @@ export function normalizeAndValidateRoadmapGraph(
     }
   }
 
-  const finalNodes = sortedNodes.length === nodes.length ? sortedNodes : nodes;
+  return sortedNodes.length === nodes.length ? sortedNodes : nodes;
+}
+
+/**
+ * Validates roadmap DAG integrity:
+ * 1. Deduplicates nodes sharing the same ID (keeping highest progress state).
+ * 2. Prunes references to non-existent node IDs or self-dependencies.
+ * 3. Detects and breaks dependency cycles using DFS colors so the tree stays acyclic.
+ * 4. Recomputes `locked` vs `available` statuses while strictly preserving `completed` and `in_progress`.
+ * 5. Orders nodes topologically (prerequisites before dependents, tie-broken by weekNumber and id).
+ */
+export function normalizeAndValidateRoadmapGraph(
+  inputNodes: RoadmapNode[],
+  weeklyHoursAvailable: number,
+): GraphValidationResult {
+  const { uniqueNodes, duplicateIdsRemoved } = deduplicateNodes(inputNodes);
+  const { nodes, prunedDanglingDependencies } = pruneDanglingAndClone(uniqueNodes);
+  const byId = new Map<string, RoadmapNode>(nodes.map((n) => [n.id, n]));
+
+  const removedCycles = breakDependencyCycles(nodes, byId);
+  recomputeNodeLocks(nodes);
+  const finalNodes = topologicalSortNodes(nodes, byId);
+
   const remainingHours = finalNodes
     .filter((n) => n.status !== 'completed')
     .reduce((sum, n) => sum + n.estimatedHours, 0);
   const totalEstimatedHours = finalNodes.reduce((sum, n) => sum + n.estimatedHours, 0);
-  const safeWeeklyHours = Math.max(2, weeklyHoursAvailable);
+  const safeWeeklyHours = Math.max(MIN_WEEKLY_HOURS_FOR_ESTIMATE, weeklyHoursAvailable);
   const estimatedCompletionWeeks =
     remainingHours === 0 ? 0 : Math.ceil(remainingHours / safeWeeklyHours);
 
@@ -172,7 +201,12 @@ export function sanitizeUntrustedText(raw: string, maxLen = 280): string {
   const withoutControls = Array.from(raw)
     .map((ch) => {
       const code = ch.charCodeAt(0);
-      if (code < 32 || code === 127 || (code >= 0x200b && code <= 0x200f) || (code >= 0x202a && code <= 0x202e)) {
+      if (
+        code < 32 ||
+        code === 127 ||
+        (code >= 0x200b && code <= 0x200f) ||
+        (code >= 0x202a && code <= 0x202e)
+      ) {
         return ' ';
       }
       return ch;

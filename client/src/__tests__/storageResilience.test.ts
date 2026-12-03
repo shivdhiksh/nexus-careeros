@@ -7,11 +7,17 @@ vi.mock('../lib/firebase', () => ({
 }));
 
 import {
+  clearProfileDraft,
+  CloudSyncPendingError,
   enqueueSliceWrite,
   getPendingWriteQueueSize,
   loadUserWorkspace,
   mergeConcurrentRoadmaps,
+  readPendingSyncSlices,
+  readProfileDraft,
+  saveStudentProfile,
   stripUndefinedDeep,
+  writeProfileDraft,
 } from '../lib/storage';
 
 function sampleRoadmap(overrides: Partial<AdaptiveRoadmap> = {}): AdaptiveRoadmap {
@@ -196,6 +202,93 @@ describe('Phase 0 Firestore Serialization & Concurrency Resilience', () => {
       expect(getPendingWriteQueueSize()).toBe(0);
     } finally {
       proc?.off('unhandledRejection', onUnhandled);
+    }
+  });
+
+  it('LIVE-02: preserves profile draft and falls back to local pending-sync cache when cloud write fails', async () => {
+    const store = new Map<string, string>();
+    const prevWindow = (globalThis as { window?: unknown }).window;
+    (globalThis as { window: unknown }).window = {
+      localStorage: {
+        getItem: (k: string) => store.get(k) ?? null,
+        setItem: (k: string, v: string) => {
+          store.set(k, v);
+        },
+        removeItem: (k: string) => {
+          store.delete(k);
+        },
+      },
+    };
+
+    try {
+      const uid = 'u-live02';
+      writeProfileDraft(uid, {
+        fullName: 'Kabir Mehta',
+        institution: 'NIT Surathkal',
+        branch: 'CSE',
+        yearOfStudy: 3,
+        cgpa: '8.7',
+        targetCareer: 'Backend & Distributed Systems Engineer',
+        weeklyHoursAvailable: 14,
+        targetCompletionDate: '2026-12-31',
+        githubUsername: 'kabir-dev',
+        skills: [{ name: 'Java', level: 'intermediate' }],
+        interestsText: 'Distributed systems',
+        secondaryGoalsText: 'Backend internships',
+        constraints: ['Evening classes'],
+        aptitude: {
+          systemsThinking: 4,
+          analyticalModeling: 4,
+          productDesign: 3,
+          infrastructureSecurity: 4,
+          preferredWorkStyle: 'builder',
+        },
+        updatedAt: '2026-12-03T12:00:00.000Z',
+      });
+      expect(readProfileDraft(uid)?.fullName).toBe('Kabir Mehta');
+
+      await expect(
+        saveStudentProfile(uid, 'firebase', {
+          uid,
+          fullName: 'Kabir Mehta',
+          institution: 'NIT Surathkal',
+          branch: 'CSE',
+          yearOfStudy: 3,
+          cgpa: 8.7,
+          currentSkills: [{ name: 'Java', level: 'intermediate' }],
+          interests: ['Distributed systems'],
+          targetCareer: 'Backend & Distributed Systems Engineer',
+          secondaryGoals: ['Backend internships'],
+          weeklyHoursAvailable: 14,
+          targetCompletionDate: '2026-12-31',
+          constraints: ['Evening classes'],
+          githubUsername: 'kabir-dev',
+          aptitudeProfile: {
+            systemsThinking: 4,
+            analyticalModeling: 4,
+            productDesign: 3,
+            infrastructureSecurity: 4,
+            preferredWorkStyle: 'builder',
+          },
+          careerRecommendations: [],
+          requiredSkillsForTarget: [],
+          updatedAt: '2026-12-03T12:05:00.000Z',
+        }),
+      ).rejects.toBeInstanceOf(CloudSyncPendingError);
+
+      expect(readPendingSyncSlices(uid)).toEqual(['profile']);
+      const recovered = await loadUserWorkspace(uid, 'firebase');
+      expect(recovered.state.profile?.fullName).toBe('Kabir Mehta');
+      expect(recovered.pendingSyncSlices).toEqual(['profile']);
+
+      clearProfileDraft(uid);
+      expect(readProfileDraft(uid)).toBeNull();
+    } finally {
+      if (prevWindow === undefined) {
+        delete (globalThis as { window?: unknown }).window;
+      } else {
+        (globalThis as { window?: unknown }).window = prevWindow;
+      }
     }
   });
 });

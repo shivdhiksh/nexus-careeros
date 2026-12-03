@@ -143,8 +143,10 @@ export function ModuleRouter({ activeTab, onNavigate, ws, handlers }: ModuleRout
         resumeScore={identityState.resumeAnalysis?.heuristicCompatibilityScore}
         applicationsCount={jobsState.applications.length}
         isBusy={isBusy || isInitializing}
+        aiGenerationFailed={handlers.aiGenerationFailed}
         onNavigate={onNavigate}
         onGenerateRoadmap={handlers.handleGenerateRoadmap}
+        onLoadStarterTemplate={handlers.handleLoadStarterRoadmap}
         onToggleMissionStep={handlers.handleToggleMissionStep}
         onFetchLiveTrends={handlers.handleFetchLiveTrends}
       />
@@ -182,11 +184,14 @@ export function ModuleRouter({ activeTab, onNavigate, ws, handlers }: ModuleRout
       <Suspense fallback={SUSPENSE_FALLBACK}>
         {activeTab === 'profile' && (
           <ProfileIntake
+            uid={ws.session?.uid ?? ''}
             existingProfile={profile}
+            syncStatus={ws.profileSyncStatus}
             isBusy={isBusy}
             onSaveProfileOnly={handlers.handleSaveProfileOnly}
             onAnalyzeAndSave={handlers.handleAnalyzeAndSave}
             onApplyRecommendation={handlers.handleApplyRecommendation}
+            onRetryCloudSync={handlers.handleRetryCloudSync}
           />
         )}
 
@@ -195,7 +200,9 @@ export function ModuleRouter({ activeTab, onNavigate, ws, handlers }: ModuleRout
             roadmap={roadmap}
             weeklyHoursAvailable={profile.weeklyHoursAvailable}
             isBusy={isBusy}
+            aiGenerationFailed={handlers.aiGenerationFailed}
             onGenerateRoadmap={handlers.handleGenerateRoadmap}
+            onLoadStarterTemplate={handlers.handleLoadStarterRoadmap}
             onUpdateNodeStatus={handlers.handleUpdateNodeStatus}
             onToggleMissionStep={handlers.handleToggleMissionStep}
             onQuickRecalculate={handlers.handleQuickRecalculate}

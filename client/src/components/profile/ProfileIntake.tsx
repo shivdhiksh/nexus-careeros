@@ -1,5 +1,5 @@
-import { useEffect, useState, type SyntheticEvent } from 'react';
-import { Plus, Sparkles, Trash2, CheckCircle2 } from 'lucide-react';
+import { useEffect, useRef, useState, type SyntheticEvent } from 'react';
+import { Plus, RefreshCw, Sparkles, Trash2, CheckCircle2 } from 'lucide-react';
 import {
   StudentProfileInputSchema,
   type AptitudeProfile,
@@ -10,13 +10,21 @@ import {
   type StudentProfileInput,
   type StudentSkill,
 } from '@nexus/shared';
+import {
+  readProfileDraft,
+  writeProfileDraft,
+  type CloudSyncState,
+} from '../../lib/storage';
 
 interface ProfileIntakeProps {
+  uid?: string;
   existingProfile: StudentProfile | null;
+  syncStatus?: CloudSyncState;
   isBusy: boolean;
   onSaveProfileOnly: (input: StudentProfileInput) => Promise<void>;
   onAnalyzeAndSave: (input: StudentProfileInput) => Promise<void>;
   onApplyRecommendation: (rec: CareerRecommendation) => Promise<void>;
+  onRetryCloudSync?: () => Promise<void>;
 }
 
 const BRANCH_OPTIONS: Array<{ value: EngineeringBranch; label: string }> = [
@@ -45,67 +53,168 @@ const CONSTRAINT_PRESETS = [
   'Campus placement season starting next semester',
 ];
 
+const SYNC_BADGE_MAP: Record<CloudSyncState, { label: string; classes: string }> = {
+  unsaved_draft: {
+    label: 'Unsaved Draft (Preserved Locally)',
+    classes: 'border-amber-600/70 bg-amber-950/35 text-amber-200',
+  },
+  local_only: {
+    label: 'Saved Locally (Local Session)',
+    classes: 'border-[#41495E] bg-[#1A1D26] text-[#EDF0F5]',
+  },
+  sync_pending: {
+    label: 'Saved Locally · Cloud Sync Pending',
+    classes: 'border-amber-500/80 bg-amber-950/40 text-amber-100',
+  },
+  synced: {
+    label: 'Cloud Synced',
+    classes: 'border-emerald-700/60 bg-emerald-950/30 text-emerald-300',
+  },
+  sync_failed: {
+    label: 'Cloud Sync Failed · Draft Retained',
+    classes: 'border-[#E04F67] bg-[#9E1B32]/25 text-[#FFD6DD]',
+  },
+};
+
 export function ProfileIntake({
+  uid,
   existingProfile,
+  syncStatus = 'unsaved_draft',
   isBusy,
   onSaveProfileOnly,
   onAnalyzeAndSave,
   onApplyRecommendation,
+  onRetryCloudSync,
 }: ProfileIntakeProps) {
-  const [fullName, setFullName] = useState(existingProfile?.fullName ?? '');
-  const [institution, setInstitution] = useState(existingProfile?.institution ?? '');
-  const [branch, setBranch] = useState<EngineeringBranch>(existingProfile?.branch ?? 'CSE');
-  const [yearOfStudy, setYearOfStudy] = useState<number>(existingProfile?.yearOfStudy ?? 3);
+  const initialDraft = useRef(uid ? readProfileDraft(uid) : null);
+  const draftSeed = initialDraft.current;
+  const hasMountedRef = useRef(false);
+
+  const [hasUnsavedDraft, setHasUnsavedDraft] = useState(Boolean(draftSeed));
+  const [fullName, setFullName] = useState(draftSeed?.fullName ?? existingProfile?.fullName ?? '');
+  const [institution, setInstitution] = useState(
+    draftSeed?.institution ?? existingProfile?.institution ?? '',
+  );
+  const [branch, setBranch] = useState<EngineeringBranch>(
+    draftSeed?.branch ?? existingProfile?.branch ?? 'CSE',
+  );
+  const [yearOfStudy, setYearOfStudy] = useState<number>(
+    draftSeed?.yearOfStudy ?? existingProfile?.yearOfStudy ?? 3,
+  );
   const [cgpa, setCgpa] = useState<string>(
-    existingProfile?.cgpa !== undefined ? String(existingProfile.cgpa) : '',
+    draftSeed?.cgpa ?? (existingProfile?.cgpa !== undefined ? String(existingProfile.cgpa) : ''),
   );
   const [targetCareer, setTargetCareer] = useState(
-    existingProfile?.targetCareer ?? 'Backend & Distributed Systems Engineer',
+    draftSeed?.targetCareer ??
+      existingProfile?.targetCareer ??
+      'Backend & Distributed Systems Engineer',
   );
   const [weeklyHoursAvailable, setWeeklyHoursAvailable] = useState<number>(
-    existingProfile?.weeklyHoursAvailable ?? 14,
+    draftSeed?.weeklyHoursAvailable ?? existingProfile?.weeklyHoursAvailable ?? 14,
   );
   const [targetCompletionDate, setTargetCompletionDate] = useState(
-    existingProfile?.targetCompletionDate ?? '',
+    draftSeed?.targetCompletionDate ?? existingProfile?.targetCompletionDate ?? '',
   );
-  const [githubUsername, setGithubUsername] = useState(existingProfile?.githubUsername ?? '');
+  const [githubUsername, setGithubUsername] = useState(
+    draftSeed?.githubUsername ?? existingProfile?.githubUsername ?? '',
+  );
 
   const [skills, setSkills] = useState<StudentSkill[]>(
-    existingProfile?.currentSkills ?? [
-      { name: 'C++ / Java', level: 'intermediate' },
-      { name: 'Data Structures & Algorithms', level: 'beginner' },
-      { name: 'SQL', level: 'beginner' },
-    ],
+    draftSeed?.skills ??
+      existingProfile?.currentSkills ?? [
+        { name: 'C++ / Java', level: 'intermediate' },
+        { name: 'Data Structures & Algorithms', level: 'beginner' },
+        { name: 'SQL', level: 'beginner' },
+      ],
   );
   const [newSkillName, setNewSkillName] = useState('');
   const [newSkillLevel, setNewSkillLevel] = useState<SkillLevel>('beginner');
 
   const [interestsText, setInterestsText] = useState(
-    existingProfile?.interests.join(', ') ?? 'Distributed Systems, Cloud APIs, AI Tooling',
+    draftSeed?.interestsText ??
+      existingProfile?.interests.join(', ') ??
+      'Distributed Systems, Cloud APIs, AI Tooling',
   );
   const [secondaryGoalsText, setSecondaryGoalsText] = useState(
-    existingProfile?.secondaryGoals.join(', ') ?? 'Product Company Placements, Open Source',
+    draftSeed?.secondaryGoalsText ??
+      existingProfile?.secondaryGoals.join(', ') ??
+      'Product Company Placements, Open Source',
   );
   const [constraints, setConstraints] = useState<string[]>(
-    existingProfile?.constraints ?? ['College attendance & lab schedule (9 AM - 4 PM)'],
+    draftSeed?.constraints ??
+      existingProfile?.constraints ?? ['College attendance & lab schedule (9 AM - 4 PM)'],
   );
   const [customConstraint, setCustomConstraint] = useState('');
   const [aptitude, setAptitude] = useState<AptitudeProfile>(
-    existingProfile?.aptitudeProfile ?? {
-      systemsThinking: 4,
-      analyticalModeling: 3,
-      productDesign: 3,
-      infrastructureSecurity: 3,
-      preferredWorkStyle: 'builder',
-    },
+    draftSeed?.aptitude ??
+      existingProfile?.aptitudeProfile ?? {
+        systemsThinking: 4,
+        analyticalModeling: 3,
+        productDesign: 3,
+        infrastructureSecurity: 3,
+        preferredWorkStyle: 'builder',
+      },
   );
   const [formError, setFormError] = useState<string | null>(null);
 
   useEffect(() => {
+    if (!hasMountedRef.current) {
+      hasMountedRef.current = true;
+      return;
+    }
+    if (!uid) return;
+    setHasUnsavedDraft(true);
+    writeProfileDraft(uid, {
+      fullName,
+      institution,
+      branch,
+      yearOfStudy,
+      cgpa,
+      targetCareer,
+      weeklyHoursAvailable,
+      targetCompletionDate,
+      githubUsername,
+      skills,
+      interestsText,
+      secondaryGoalsText,
+      constraints,
+      aptitude,
+      updatedAt: new Date().toISOString(),
+    });
+  }, [
+    uid,
+    fullName,
+    institution,
+    branch,
+    yearOfStudy,
+    cgpa,
+    targetCareer,
+    weeklyHoursAvailable,
+    targetCompletionDate,
+    githubUsername,
+    skills,
+    interestsText,
+    secondaryGoalsText,
+    constraints,
+    aptitude,
+  ]);
+
+  useEffect(() => {
+    if (existingProfile?.updatedAt) {
+      setHasUnsavedDraft(false);
+    }
     if (existingProfile?.targetCareer) {
       setTargetCareer(existingProfile.targetCareer);
     }
-  }, [existingProfile?.targetCareer]);
+  }, [existingProfile?.targetCareer, existingProfile?.updatedAt]);
+
+  const effectiveStatus: CloudSyncState =
+    syncStatus === 'sync_pending' || syncStatus === 'sync_failed'
+      ? syncStatus
+      : hasUnsavedDraft
+        ? 'unsaved_draft'
+        : syncStatus;
+  const syncBadge = SYNC_BADGE_MAP[effectiveStatus];
 
   const buildInput = (): StudentProfileInput | null => {
     const cleanName = fullName.trim();
@@ -193,17 +302,40 @@ export function ProfileIntake({
   return (
     <div className="space-y-6">
       <section className="rounded-xl border border-[#2A2F3D] bg-[#12141A] p-5 sm:p-6">
-        <div className="mb-5">
-          <span className="font-mono-tech text-xs uppercase tracking-widest text-[#E04F67]">
-            Module 01 · Student Intelligence Profile
-          </span>
-          <h1 className="font-display text-2xl font-bold text-[#EDF0F5] mt-1">
-            Engineering Profile & Constraints
-          </h1>
-          <p className="text-sm text-[#A6B0C0] mt-1">
-            Capture your branch, current semester reality, skill baseline, and weekly availability so
-            NEXUS AI calibrates realistic career paths and roadmaps.
-          </p>
+        <div className="mb-5 flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <span className="font-mono-tech text-xs uppercase tracking-widest text-[#E04F67]">
+              Module 01 · Student Intelligence Profile
+            </span>
+            <h1 className="font-display text-2xl font-bold text-[#EDF0F5] mt-1">
+              Engineering Profile & Constraints
+            </h1>
+            <p className="text-sm text-[#A6B0C0] mt-1">
+              Capture your branch, current semester reality, skill baseline, and weekly availability so
+              NEXUS AI calibrates realistic career paths and roadmaps.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <span
+              role="status"
+              aria-live="polite"
+              className={`font-mono-tech text-[11px] px-2.5 py-1 rounded border ${syncBadge.classes}`}
+            >
+              {syncBadge.label}
+            </span>
+            {(effectiveStatus === 'sync_pending' || effectiveStatus === 'sync_failed') &&
+              onRetryCloudSync && (
+                <button
+                  type="button"
+                  disabled={isBusy}
+                  onClick={() => void onRetryCloudSync()}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded bg-amber-300 hover:bg-amber-200 text-[#090A0D] text-xs font-semibold cursor-pointer"
+                >
+                  <RefreshCw className="h-3 w-3" aria-hidden="true" />
+                  Retry Sync
+                </button>
+              )}
+          </div>
         </div>
 
         {formError && (

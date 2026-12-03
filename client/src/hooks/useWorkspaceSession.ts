@@ -13,7 +13,12 @@ import type {
 } from '@nexus/shared';
 import { fetchSystemHealth, type SystemHealthStatus } from '../lib/api';
 import { initializeAnonymousSession, type SessionIdentity } from '../lib/firebase';
-import { loadUserWorkspace, type WorkspaceLoadResult, type WorkspaceSlice } from '../lib/storage';
+import {
+  loadUserWorkspace,
+  type CloudSyncState,
+  type WorkspaceLoadResult,
+  type WorkspaceSlice,
+} from '../lib/storage';
 
 export const DEFAULT_LEARN_STATE: LearnState = {
   quizAttempts: [],
@@ -62,6 +67,7 @@ export function useWorkspaceSession() {
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
   const [statusNotice, setStatusNotice] = useState<string | null>(null);
   const [blockedSlices, setBlockedSlices] = useState<WorkspaceSlice[]>([]);
+  const [pendingSyncSlices, setPendingSyncSlices] = useState<WorkspaceSlice[]>([]);
 
   const applyWorkspaceSnapshot = useCallback((result: WorkspaceLoadResult) => {
     setProfile(result.state.profile);
@@ -73,12 +79,17 @@ export function useWorkspaceSession() {
     setOpportunitiesState(result.state.opportunitiesState ?? DEFAULT_OPPORTUNITIES_STATE);
     setIdentityState(result.state.identityState ?? DEFAULT_IDENTITY_STATE);
     setJobsState(result.state.jobsState ?? DEFAULT_JOBS_STATE);
+    setPendingSyncSlices(result.pendingSyncSlices);
 
     const blocked = Array.from(new Set([...result.failedSlices, ...result.corruptedSlices]));
     setBlockedSlices(blocked);
     if (blocked.length > 0) {
       setErrorBanner(
         `Cloud sync could not safely read (${blocked.join(', ')}). Destructive writes to those sections are paused to protect existing cloud progress.`,
+      );
+    } else if (result.pendingSyncSlices.length > 0) {
+      setStatusNotice(
+        `Local changes preserved for (${result.pendingSyncSlices.join(', ')}). Click Retry Cloud Sync when back online.`,
       );
     }
     return blocked;
@@ -170,6 +181,18 @@ export function useWorkspaceSession() {
     [],
   );
 
+  const profileSyncStatus: CloudSyncState = !session
+    ? 'local_only'
+    : session.mode === 'local-session'
+      ? 'local_only'
+      : blockedSlices.includes('profile')
+        ? 'sync_failed'
+        : pendingSyncSlices.includes('profile')
+          ? 'sync_pending'
+          : profile
+            ? 'synced'
+            : 'unsaved_draft';
+
   return {
     session,
     health,
@@ -200,6 +223,9 @@ export function useWorkspaceSession() {
     statusNotice,
     setStatusNotice,
     blockedSlices,
+    pendingSyncSlices,
+    setPendingSyncSlices,
+    profileSyncStatus,
     hydrateWorkspace,
     assertSliceWritable,
     runBusyAction,

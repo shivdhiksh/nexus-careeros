@@ -51,14 +51,23 @@ export function App() {
       hasProfile={Boolean(ws.profile)}
       hasRoadmap={Boolean(ws.roadmap)}
     >
-      {ws.blockedSlices.length > 0 && ws.session && (
+      {(ws.blockedSlices.length > 0 || ws.pendingSyncSlices.length > 0) && ws.session && (
         <div
           role="alert"
           className="mb-5 p-3.5 rounded-lg border border-amber-500/70 bg-amber-950/30 text-xs sm:text-sm text-amber-100 flex flex-wrap items-center justify-between gap-3"
         >
           <span>
-            Cloud read error protected sections: <strong>{ws.blockedSlices.join(', ')}</strong>.
-            Retry sync before saving new changes.
+            {ws.blockedSlices.length > 0 && (
+              <>
+                Cloud read error protected sections: <strong>{ws.blockedSlices.join(', ')}</strong>.{' '}
+              </>
+            )}
+            {ws.pendingSyncSlices.length > 0 && (
+              <>
+                Saved locally (cloud sync pending): <strong>{ws.pendingSyncSlices.join(', ')}</strong>.{' '}
+              </>
+            )}
+            Retry sync to synchronize with Firebase.
           </span>
           <button
             type="button"

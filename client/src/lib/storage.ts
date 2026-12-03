@@ -2,6 +2,7 @@ import {
   AdaptiveRoadmapSchema,
   AgentAdviceSessionSchema,
   AptitudeProfileSchema,
+  EngineeringBranchSchema,
   GitHubPortfolioAnalysisSchema,
   IdentityStateSchema,
   JobsStateSchema,
@@ -9,6 +10,7 @@ import {
   OpportunitiesStateSchema,
   ProjectBlueprintSchema,
   StudentProfileSchema,
+  StudentSkillSchema,
   type AdaptiveRoadmap,
   type AgentAdviceSession,
   type GitHubPortfolioAnalysis,
@@ -21,6 +23,44 @@ import {
 } from '@nexus/shared';
 import { z } from 'zod';
 import { getFirebaseClients } from './firebase';
+
+export type CloudSyncState =
+  | 'unsaved_draft'
+  | 'local_only'
+  | 'sync_pending'
+  | 'synced'
+  | 'sync_failed';
+
+export class CloudSyncPendingError extends Error {
+  public readonly code = 'CLOUD_SYNC_PENDING';
+  public readonly slice: WorkspaceSlice;
+
+  constructor(slice: WorkspaceSlice, causeMessage: string) {
+    super(
+      `Saved ${slice} locally; cloud sync is pending (${causeMessage}). Use Retry Cloud Sync once online.`,
+    );
+    this.slice = slice;
+  }
+}
+
+export const ProfileDraftSchema = z.object({
+  fullName: z.string().max(120),
+  institution: z.string().max(140),
+  branch: EngineeringBranchSchema,
+  yearOfStudy: z.number().int().min(1).max(4),
+  cgpa: z.string().max(12),
+  targetCareer: z.string().max(140),
+  weeklyHoursAvailable: z.number().min(2).max(60),
+  targetCompletionDate: z.string().max(40),
+  githubUsername: z.string().max(45),
+  skills: z.array(StudentSkillSchema).max(30),
+  interestsText: z.string().max(600),
+  secondaryGoalsText: z.string().max(600),
+  constraints: z.array(z.string().max(140)).max(15),
+  aptitude: AptitudeProfileSchema,
+  updatedAt: z.string(),
+});
+export type ProfileDraft = z.infer<typeof ProfileDraftSchema>;
 
 const USE_EXTENDED_FIRESTORE =
   import.meta.env.VITE_ENABLE_EXTENDED_FIRESTORE === 'true' ||
@@ -62,6 +102,7 @@ export interface WorkspaceLoadResult {
   state: CareerWorkspaceState;
   failedSlices: WorkspaceSlice[];
   corruptedSlices: WorkspaceSlice[];
+  pendingSyncSlices: WorkspaceSlice[];
 }
 
 /**
@@ -193,6 +234,60 @@ export function writeLocalSlice(uid: string, slice: string, value: unknown): voi
   }
 }
 
+export function readProfileDraft(uid: string): ProfileDraft | null {
+  return readLocalSlice(uid, 'profile_draft', ProfileDraftSchema);
+}
+
+export function writeProfileDraft(uid: string, draft: ProfileDraft): void {
+  writeLocalSlice(uid, 'profile_draft', draft);
+}
+
+export function clearProfileDraft(uid: string): void {
+  try {
+    window.localStorage.removeItem(localKey(uid, 'profile_draft'));
+  } catch {
+    // Ignore storage errors cleanly.
+  }
+}
+
+const PENDING_SYNC_SCHEMA = z.array(
+  z.enum([
+    'profile',
+    'roadmap',
+    'projects',
+    'agent',
+    'github',
+    'learn',
+    'opportunities',
+    'identity',
+    'jobs',
+  ]),
+);
+
+export function readPendingSyncSlices(uid: string): WorkspaceSlice[] {
+  return readLocalSlice(uid, 'pending_sync', PENDING_SYNC_SCHEMA) ?? [];
+}
+
+function addPendingSyncSlice(uid: string, slice: WorkspaceSlice): void {
+  const existing = readPendingSyncSlices(uid);
+  if (!existing.includes(slice)) {
+    writeLocalSlice(uid, 'pending_sync', [...existing, slice]);
+  }
+}
+
+export function clearPendingSyncSlice(uid: string, slice: WorkspaceSlice): void {
+  const remaining = readPendingSyncSlices(uid).filter((s) => s !== slice);
+  try {
+    if (remaining.length === 0) {
+      window.localStorage.removeItem(localKey(uid, 'pending_sync'));
+    } else {
+      writeLocalSlice(uid, 'pending_sync', remaining);
+    }
+  } catch {
+    // Ignore storage errors cleanly.
+  }
+}
+
 interface SnapshotLike {
   exists(): boolean;
   data(): unknown;
@@ -251,6 +346,7 @@ export async function loadUserWorkspace(
       },
       failedSlices: [],
       corruptedSlices: [],
+      pendingSyncSlices: [],
     };
   }
 
@@ -258,20 +354,21 @@ export async function loadUserWorkspace(
   if (!clients) {
     return {
       state: {
-        profile: null,
-        roadmap: null,
-        projects: [],
-        agentAdvice: null,
-        githubAnalysis: null,
-        learnState: null,
-        opportunitiesState: null,
-        identityState: null,
-        jobsState: null,
+        profile: readLocalSlice(uid, 'profile', StudentProfileSchema),
+        roadmap: readLocalSlice(uid, 'roadmap', AdaptiveRoadmapSchema),
+        projects: readLocalSlice(uid, 'projects', z.array(ProjectBlueprintSchema)) ?? [],
+        agentAdvice: readLocalSlice(uid, 'agent', AgentAdviceSessionSchema),
+        githubAnalysis: readLocalSlice(uid, 'github', GitHubPortfolioAnalysisSchema),
+        learnState: readLocalSlice(uid, 'learn', LearnStateSchema),
+        opportunitiesState: readLocalSlice(uid, 'opportunities', OpportunitiesStateSchema),
+        identityState: readLocalSlice(uid, 'identity', IdentityStateSchema),
+        jobsState: readLocalSlice(uid, 'jobs', JobsStateSchema),
       },
       failedSlices: USE_EXTENDED_FIRESTORE
         ? [...CORE_SLICES, ...EXTENDED_SLICES]
         : [...CORE_SLICES],
       corruptedSlices: [],
+      pendingSyncSlices: readPendingSyncSlices(uid),
     };
   }
 
@@ -308,10 +405,24 @@ export async function loadUserWorkspace(
     StudentProfileSchema,
     corruptedSlices,
   );
-  const profile: StudentProfile | null = rawProfile
+  let pendingSyncSlices = readPendingSyncSlices(uid);
+  const localProfile = readLocalSlice(uid, 'profile', StudentProfileSchema);
+  const resolvedProfileRaw =
+    pendingSyncSlices.includes('profile') &&
+    localProfile &&
+    (!rawProfile || localProfile.updatedAt >= rawProfile.updatedAt)
+      ? localProfile
+      : rawProfile;
+
+  if (rawProfile && localProfile && rawProfile.updatedAt > localProfile.updatedAt) {
+    clearPendingSyncSlice(uid, 'profile');
+    pendingSyncSlices = pendingSyncSlices.filter((s) => s !== 'profile');
+  }
+
+  const profile: StudentProfile | null = resolvedProfileRaw
     ? {
-        ...rawProfile,
-        ...(rawProfile.aptitudeProfile
+        ...resolvedProfileRaw,
+        ...(resolvedProfileRaw.aptitudeProfile
           ? {}
           : localAptitude
             ? { aptitudeProfile: localAptitude }
@@ -319,7 +430,21 @@ export async function loadUserWorkspace(
       }
     : null;
 
-  const roadmap = parseSettledDoc(coreSettled[1], 'roadmap', AdaptiveRoadmapSchema, corruptedSlices);
+  const remoteRoadmap = parseSettledDoc(
+    coreSettled[1],
+    'roadmap',
+    AdaptiveRoadmapSchema,
+    corruptedSlices,
+  );
+  const localRoadmap = readLocalSlice(uid, 'roadmap', AdaptiveRoadmapSchema);
+  const roadmap =
+    pendingSyncSlices.includes('roadmap') &&
+    localRoadmap &&
+    (!remoteRoadmap || localRoadmap.updatedAt >= remoteRoadmap.updatedAt)
+      ? remoteRoadmap
+        ? mergeConcurrentRoadmaps(localRoadmap, remoteRoadmap)
+        : localRoadmap
+      : remoteRoadmap;
   const projectsDoc = parseSettledDoc(
     coreSettled[2],
     'projects',
@@ -390,6 +515,7 @@ export async function loadUserWorkspace(
     },
     failedSlices,
     corruptedSlices,
+    pendingSyncSlices,
   };
 }
 
@@ -408,25 +534,34 @@ export async function saveStudentProfile(
   }
 
   return enqueueSliceWrite(`${uid}:profile`, async () => {
+    // Always preserve locally first so transient network failures never lose user input.
+    writeLocalSlice(uid, 'profile', valid);
     if (mode === 'firebase') {
       const clients = await getFirebaseClients();
-      if (clients) {
-        const { doc, setDoc } = await import('firebase/firestore/lite');
-        const profileRef = doc(clients.db, 'users', uid, 'profile', 'current');
-        try {
-          await setDoc(profileRef, cloudPayload);
-        } catch (err) {
-          if (USE_EXTENDED_FIRESTORE && cloudPayload.aptitudeProfile && isPermissionDeniedError(err)) {
-            const legacyPayload: StudentProfile = { ...cloudPayload };
-            delete legacyPayload.aptitudeProfile;
-            await setDoc(profileRef, legacyPayload);
-          } else {
-            throw err;
-          }
+      if (!clients) {
+        addPendingSyncSlice(uid, 'profile');
+        throw new CloudSyncPendingError('profile', 'Firebase client unavailable');
+      }
+      const { doc, setDoc } = await import('firebase/firestore/lite');
+      const profileRef = doc(clients.db, 'users', uid, 'profile', 'current');
+      try {
+        await setDoc(profileRef, cloudPayload);
+        clearPendingSyncSlice(uid, 'profile');
+      } catch (err) {
+        if (USE_EXTENDED_FIRESTORE && cloudPayload.aptitudeProfile && isPermissionDeniedError(err)) {
+          const legacyPayload: StudentProfile = { ...cloudPayload };
+          delete legacyPayload.aptitudeProfile;
+          await setDoc(profileRef, legacyPayload);
+          clearPendingSyncSlice(uid, 'profile');
+        } else {
+          addPendingSyncSlice(uid, 'profile');
+          throw new CloudSyncPendingError(
+            'profile',
+            err instanceof Error ? err.message : 'Network error',
+          );
         }
       }
     }
-    writeLocalSlice(uid, 'profile', valid);
   });
 }
 
@@ -439,11 +574,16 @@ export async function saveActiveRoadmap(
   const valid = stripUndefinedDeep(AdaptiveRoadmapSchema.parse(roadmap));
   return enqueueSliceWrite(`${uid}:roadmap`, async () => {
     let saved = valid;
+    writeLocalSlice(uid, 'roadmap', saved);
     if (mode === 'firebase') {
       const clients = await getFirebaseClients();
-      if (clients) {
-        const { doc, runTransaction } = await import('firebase/firestore/lite');
-        const ref = doc(clients.db, 'users', uid, 'roadmap', 'active');
+      if (!clients) {
+        addPendingSyncSlice(uid, 'roadmap');
+        throw new CloudSyncPendingError('roadmap', 'Firebase client unavailable');
+      }
+      const { doc, runTransaction } = await import('firebase/firestore/lite');
+      const ref = doc(clients.db, 'users', uid, 'roadmap', 'active');
+      try {
         saved = await runTransaction(clients.db, async (tx) => {
           const snap = await tx.get(ref);
           let payload = valid;
@@ -457,6 +597,13 @@ export async function saveActiveRoadmap(
           tx.set(ref, sanitized);
           return sanitized;
         });
+        clearPendingSyncSlice(uid, 'roadmap');
+      } catch (err) {
+        addPendingSyncSlice(uid, 'roadmap');
+        throw new CloudSyncPendingError(
+          'roadmap',
+          err instanceof Error ? err.message : 'Network error',
+        );
       }
     }
     writeLocalSlice(uid, 'roadmap', saved);

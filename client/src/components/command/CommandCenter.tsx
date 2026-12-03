@@ -31,8 +31,10 @@ interface CommandCenterProps {
   resumeScore?: number;
   applicationsCount?: number;
   isBusy: boolean;
+  aiGenerationFailed?: boolean;
   onNavigate: (tab: ActiveTabId) => void;
   onGenerateRoadmap: (horizonDays: 30 | 90) => Promise<void>;
+  onLoadStarterTemplate?: (horizonDays: 30 | 90) => Promise<void>;
   onToggleMissionStep: (nodeId: string, stepId: string) => Promise<void>;
   onFetchLiveTrends: () => Promise<void>;
 }
@@ -47,8 +49,10 @@ export function CommandCenter({
   resumeScore,
   applicationsCount = 0,
   isBusy,
+  aiGenerationFailed = false,
   onNavigate,
   onGenerateRoadmap,
+  onLoadStarterTemplate,
   onToggleMissionStep,
   onFetchLiveTrends,
 }: CommandCenterProps) {
@@ -131,7 +135,7 @@ export function CommandCenter({
 
           <div className="w-full lg:w-auto flex flex-col sm:flex-row lg:flex-col gap-2.5">
             {!roadmap ? (
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <select
                   aria-label="Roadmap horizon"
                   value={selectedHorizon}
@@ -150,6 +154,16 @@ export function CommandCenter({
                   <Sparkles className="h-4 w-4" aria-hidden="true" />
                   Generate AI Roadmap
                 </button>
+                {aiGenerationFailed && onLoadStarterTemplate && (
+                  <button
+                    type="button"
+                    disabled={isBusy}
+                    onClick={() => void onLoadStarterTemplate(selectedHorizon)}
+                    className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg border border-amber-500/50 bg-amber-950/30 hover:bg-amber-950/50 disabled:opacity-50 text-amber-200 text-xs sm:text-sm font-medium transition-colors"
+                  >
+                    Load Offline Starter Plan (Non-AI)
+                  </button>
+                )}
               </div>
             ) : (
               <button

@@ -17,7 +17,9 @@ interface SkillTreeViewProps {
   roadmap: AdaptiveRoadmap | null;
   weeklyHoursAvailable: number;
   isBusy: boolean;
+  aiGenerationFailed?: boolean;
   onGenerateRoadmap: (horizonDays: 30 | 90) => Promise<void>;
+  onLoadStarterTemplate?: (horizonDays: 30 | 90) => Promise<void>;
   onUpdateNodeStatus: (nodeId: string, status: RoadmapNodeStatus) => Promise<void>;
   onToggleMissionStep: (nodeId: string, stepId: string) => Promise<void>;
   onQuickRecalculate: (newHours: number, reason: string, useNemotron: boolean) => Promise<void>;
@@ -46,7 +48,9 @@ export function SkillTreeView({
   roadmap,
   weeklyHoursAvailable,
   isBusy,
+  aiGenerationFailed = false,
   onGenerateRoadmap,
+  onLoadStarterTemplate,
   onUpdateNodeStatus,
   onToggleMissionStep,
   onQuickRecalculate,
@@ -82,12 +86,28 @@ export function SkillTreeView({
             type="button"
             disabled={isBusy}
             onClick={() => onGenerateRoadmap(90)}
-            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-[#9E1B32] hover:bg-[#B81D3A] disabled:opacity-50 text-sm font-medium text-white"
+            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-[#9E1B32] hover:bg-[#B81D3A] disabled:opacity-50 text-sm font-medium text-white cursor-pointer"
           >
             <Sparkles className="h-4 w-4" aria-hidden="true" />
             Generate 90-Day Roadmap
           </button>
+          {aiGenerationFailed && onLoadStarterTemplate && (
+            <button
+              type="button"
+              disabled={isBusy}
+              onClick={() => void onLoadStarterTemplate(90)}
+              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg border border-amber-500/70 bg-amber-950/35 hover:bg-amber-950/60 text-amber-100 text-sm font-medium cursor-pointer"
+            >
+              Load Offline Starter Plan (Non-AI)
+            </button>
+          )}
         </div>
+        {aiGenerationFailed && onLoadStarterTemplate && (
+          <p className="text-xs text-[#A6B0C0] max-w-xl mx-auto">
+            Live AI timed out or reached quota? Load an explicitly labeled deterministic starter
+            study plan (non-AI) so you can continue milestones and Digital Twin right away.
+          </p>
+        )}
       </section>
     );
   }
@@ -96,6 +116,8 @@ export function SkillTreeView({
   const selectedNode: RoadmapNode | undefined =
     roadmap.nodes.find((n) => n.id === selectedNodeId) ?? roadmap.nodes[0];
   const latestAdaptation = roadmap.adaptationHistory[0];
+  const isDeterministicStarter =
+    latestAdaptation?.explanation.startsWith('OFFLINE DETERMINISTIC STARTER PLAN') ?? false;
 
   return (
     <div className="space-y-6">
@@ -103,9 +125,16 @@ export function SkillTreeView({
       <section className="rounded-xl border border-[#2A2F3D] bg-[#12141A] p-5">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div>
-            <span className="font-mono-tech text-xs uppercase tracking-widest text-[#E04F67]">
-              Module 03 · Adaptive Skill Tree ({roadmap.horizonDays}-Day DAG)
-            </span>
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="font-mono-tech text-xs uppercase tracking-widest text-[#E04F67]">
+                Module 03 · Adaptive Skill Tree ({roadmap.horizonDays}-Day DAG)
+              </span>
+              {isDeterministicStarter && (
+                <span className="font-mono-tech text-[10px] uppercase tracking-wider px-2 py-0.5 rounded border border-amber-500/70 bg-amber-950/40 text-amber-200">
+                  DETERMINISTIC STARTER TEMPLATE · NOT LIVE AI
+                </span>
+              )}
+            </div>
             <h1 className="font-display text-2xl font-bold text-[#EDF0F5] mt-1">
               {roadmap.targetCareer}
             </h1>

@@ -226,4 +226,63 @@ test.describe('NEXUS AI Complete Student Journey & WCAG 2.2 AA Accessibility', (
       .analyze();
     expect(mobileAxe.violations).toEqual([]);
   });
+
+  test('LIVE-01/LIVE-02/LIVE-03: preserves unsaved profile draft across navigation, labels partial skill overlap, and provides explicit non-AI starter fallback on 504', async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.route('**/api/**', async (route) => {
+      if (route.request().url().includes('/api/roadmap/generate')) {
+        await route.fulfill({
+          status: 504,
+          contentType: 'application/json',
+          body: JSON.stringify({ error: { message: 'AI request timed out.' } }),
+        });
+        return;
+      }
+      await route.continue({
+        headers: {
+          ...route.request().headers(),
+          authorization: 'Bearer e2e-test-token',
+        },
+      });
+    });
+
+    await page.goto('/');
+    const nav = page.getByRole('navigation', { name: 'Career OS modules' });
+
+    // LIVE-02: Unsaved draft persists across navigation before clicking Save
+    await nav.getByRole('button', { name: 'AI Discovery' }).click();
+    await page.getByLabel(/Full Name/i).fill('Draft Preservation Test');
+    await page.getByLabel(/College \/ University/i).fill('IIIT Hyderabad');
+
+    await nav.getByRole('button', { name: 'Command Center' }).click();
+    await expect(
+      page.getByRole('heading', { name: /Initialize Your Career Intelligence Profile/i }),
+    ).toBeVisible();
+
+    await nav.getByRole('button', { name: 'AI Discovery' }).click();
+    await expect(page.getByLabel(/Full Name/i)).toHaveValue('Draft Preservation Test');
+    await expect(page.getByLabel(/College \/ University/i)).toHaveValue('IIIT Hyderabad');
+
+    // Save & Analyze so Command Center computes SkillGapChart with partial overlap (SQL -> SQL & Database Design)
+    await page.getByRole('button', { name: /Save & Analyze Career Fit with Gemini/i }).click();
+    await expect(
+      page.getByRole('heading', { name: /Personalized Career Fit Analysis/i }),
+    ).toBeVisible();
+
+    // LIVE-03: Partial overlap appears as Partial (~XX%), not None
+    await nav.getByRole('button', { name: 'Command Center' }).click();
+    await expect(page.getByText(/Partial \(~\d+%\)/i).first()).toBeVisible();
+
+    // LIVE-01: 504 on roadmap generate reveals explicit non-AI starter template button
+    await page.getByRole('button', { name: /Generate AI Roadmap/i }).click();
+    const starterBtn = page.getByRole('button', { name: /Load Offline Starter Plan \(Non-AI\)/i });
+    await expect(starterBtn).toBeVisible();
+    await starterBtn.click();
+
+    await expect(page.getByText(/DETERMINISTIC STARTER TEMPLATE · NOT LIVE AI/i)).toBeVisible();
+    await page.getByRole('button', { name: /Complete Milestone/i }).click();
+    await expect(page.getByText(/1\/5 milestones completed/i)).toBeVisible();
+  });
 });

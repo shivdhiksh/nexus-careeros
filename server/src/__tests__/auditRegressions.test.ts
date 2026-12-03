@@ -467,4 +467,121 @@ describe('Audit Bug Report Regressions (B-01, H-01..H-03, M-07, M-08, L-01)', ()
     expect(aiCalls).toBe(1);
     expect(oneRes.body.roadmap.nodes).toHaveLength(2);
   });
+
+  it('SUP-01: aborts oversized streaming NVIDIA responses incrementally before buffering full payload', async () => {
+    const env = { ...loadEnv(), GEMINI_API_KEY: 'AIzaTestSecret123456', NVIDIA_API_KEY: 'nvapi-Secret654321' };
+    const provider = new HybridAIProvider(env, 5000, null);
+    let cancelCalls = 0;
+    const chunk = new Uint8Array(64 * 1024).fill(97); // 64 KiB of 'a' per pull
+
+    const stream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        controller.enqueue(chunk);
+      },
+      cancel() {
+        cancelCalls += 1;
+      },
+    });
+
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      new Response(stream, { status: 200, headers: { 'Content-Type': 'application/json' } }),
+    );
+
+    await expect(
+      provider.generateStructured({
+        uid: 'u1',
+        operation: 'sup01-stream',
+        preferNemotron: true,
+        systemPrompt: 'sys',
+        userPrompt: 'usr',
+        schema: z.object({ ok: z.boolean() }),
+      }),
+    ).rejects.toMatchObject({ statusCode: 502 });
+
+    expect(cancelCalls).toBeGreaterThanOrEqual(1);
+    vi.restoreAllMocks();
+  });
+
+  it('SUP-02: checks remaining budget before reserving Gemini quota across retries/fallbacks', async () => {
+    const tmpFile = path.join(os.tmpdir(), `nexus-sup02-${String(Date.now())}.json`);
+    const store = new TempFileQuotaStore(tmpFile);
+    const env = {
+      ...loadEnv(),
+      GEMINI_API_KEY: 'AIzaTestKey123456',
+      NVIDIA_API_KEY: 'nvapi-Secret654321',
+      GEMINI_RPD_LIMIT: 20,
+      GEMINI_RPM_LIMIT: 10,
+    };
+    const provider = new HybridAIProvider(env, 120, store);
+    const client = (provider as unknown as {
+      geminiClient: { models: { generateContent: () => Promise<unknown> } };
+    }).geminiClient;
+
+    vi.spyOn(client.models, 'generateContent').mockImplementation(
+      () => new Promise((resolve) => setTimeout(() => resolve({ text: '{"ok":true}' }), 400)),
+    );
+    vi.spyOn(globalThis, 'fetch').mockImplementation(
+      () =>
+        new Promise((resolve) =>
+          setTimeout(
+            () =>
+              resolve(
+                new Response(JSON.stringify({ choices: [{ message: { content: '{"ok":true}' } }] }), {
+                  status: 200,
+                }),
+              ),
+            400,
+          ),
+        ),
+    );
+
+    await expect(
+      provider.generateStructured({
+        uid: 'u1',
+        operation: 'sup02-budget',
+        systemPrompt: 'sys',
+        userPrompt: 'usr',
+        schema: z.object({ ok: z.boolean() }),
+      }),
+    ).rejects.toMatchObject({ statusCode: 504 });
+
+    // Primary Gemini timeout consumes at most 1 slot; exhausted fallback must not consume a second slot.
+    expect(store.load()?.dayCount ?? 0).toBeLessThanOrEqual(1);
+    fs.rmSync(tmpFile, { force: true });
+    vi.restoreAllMocks();
+  });
+
+  it('LIVE-01: falls back from stalled primary Gemini call to NVIDIA within remaining server budget', async () => {
+    const env = {
+      ...loadEnv(),
+      GEMINI_API_KEY: 'AIzaTestKey123456',
+      NVIDIA_API_KEY: 'nvapi-Secret654321',
+    };
+    const provider = new HybridAIProvider(env, 25_000, null);
+    const client = (provider as unknown as {
+      geminiClient: { models: { generateContent: () => Promise<unknown> } };
+    }).geminiClient;
+
+    vi.spyOn(client.models, 'generateContent').mockRejectedValue(new Error('429 Resource Exhausted'));
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({ choices: [{ message: { content: '{"ok":true}' } }] }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      ),
+    );
+
+    const res = await provider.generateStructured({
+      uid: 'u1',
+      operation: 'roadmap-generate',
+      systemPrompt: 'sys',
+      userPrompt: 'usr',
+      schema: z.object({ ok: z.boolean() }),
+      maxOutputTokens: 1900,
+    });
+
+    expect(res.data.ok).toBe(true);
+    expect(res.metrics.provider).toBe('nvidia-nemotron');
+    expect(res.metrics.fallbackUsed).toBe(true);
+    vi.restoreAllMocks();
+  });
 });

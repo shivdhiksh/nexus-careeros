@@ -41,7 +41,10 @@ import {
   recommendProjects,
 } from '../lib/api';
 import {
+  CloudSyncPendingError,
+  clearProfileDraft,
   mergeConcurrentRoadmaps,
+  readLocalSlice,
   saveActiveRoadmap,
   saveAgentAdvice,
   saveGitHubAnalysis,
@@ -62,6 +65,8 @@ import {
   updateRoadmapNodeStatus,
   withTargetCompletionDate,
 } from '../utils/roadmapState';
+import { buildDeterministicStarterRoadmap } from '../utils/starterRoadmap';
+import { AdaptiveRoadmapSchema, StudentProfileSchema } from '@nexus/shared';
 import type { useWorkspaceSession } from './useWorkspaceSession';
 
 type WorkspaceSessionState = ReturnType<typeof useWorkspaceSession>;
@@ -82,6 +87,7 @@ export function useCareerOsHandlers(
   const [simulatedRoadmap, setSimulatedRoadmap] = useState<AdaptiveRoadmap | null>(null);
   const [simScenario, setSimScenario] = useState<DigitalTwinScenarioInput | null>(null);
   const [simVerificationNotes, setSimVerificationNotes] = useState<string | undefined>(undefined);
+  const [aiGenerationFailed, setAiGenerationFailed] = useState(false);
 
   const roadmapRef = useRef<AdaptiveRoadmap | null>(null);
   roadmapRef.current = ws.roadmap;
@@ -97,6 +103,8 @@ export function useCareerOsHandlers(
     opportunitiesState,
     identityState,
     jobsState,
+    pendingSyncSlices,
+    setPendingSyncSlices,
     assertSliceWritable,
     runBusyAction,
     runGuardedAction,
@@ -115,29 +123,54 @@ export function useCareerOsHandlers(
   } = ws;
 
   const persistProfile = useCallback(
-    async (next: StudentProfile) => {
-      if (!session) return;
+    async (next: StudentProfile): Promise<'synced' | 'sync_pending'> => {
+      if (!session) return 'synced';
       assertSliceWritable('profile');
-      await saveStudentProfile(session.uid, session.mode, next);
-      setProfile(next);
+      try {
+        await saveStudentProfile(session.uid, session.mode, next);
+        setProfile(next);
+        clearProfileDraft(session.uid);
+        setPendingSyncSlices((prev) => prev.filter((s) => s !== 'profile'));
+        return 'synced';
+      } catch (err) {
+        if (err instanceof CloudSyncPendingError) {
+          setProfile(next);
+          clearProfileDraft(session.uid);
+          setPendingSyncSlices((prev) => (prev.includes('profile') ? prev : [...prev, 'profile']));
+          setErrorBanner(err.message);
+          return 'sync_pending';
+        }
+        throw err;
+      }
     },
-    [session, assertSliceWritable, setProfile],
+    [session, assertSliceWritable, setProfile, setPendingSyncSlices, setErrorBanner],
   );
 
   const persistRoadmap = useCallback(
     async (next: AdaptiveRoadmap, expectedUpdatedAt?: string) => {
       if (!session) return;
       assertSliceWritable('roadmap');
-      const saved = await saveActiveRoadmap(
-        session.uid,
-        session.mode,
-        next,
-        expectedUpdatedAt,
-      );
-      setRoadmap(saved);
-      return saved;
+      try {
+        const saved = await saveActiveRoadmap(
+          session.uid,
+          session.mode,
+          next,
+          expectedUpdatedAt,
+        );
+        setRoadmap(saved);
+        setPendingSyncSlices((prev) => prev.filter((s) => s !== 'roadmap'));
+        return saved;
+      } catch (err) {
+        if (err instanceof CloudSyncPendingError) {
+          setRoadmap(next);
+          setPendingSyncSlices((prev) => (prev.includes('roadmap') ? prev : [...prev, 'roadmap']));
+          setErrorBanner(err.message);
+          return next;
+        }
+        throw err;
+      }
     },
-    [session, assertSliceWritable, setRoadmap],
+    [session, assertSliceWritable, setRoadmap, setPendingSyncSlices, setErrorBanner],
   );
 
   const persistTypedSlice = useCallback(
@@ -162,15 +195,21 @@ export function useCareerOsHandlers(
     setStatusNotice(null);
     await runGuardedAction(async () => {
       const careerChanged = profile ? profile.targetCareer !== input.targetCareer : true;
-      await persistProfile({
+      const outcome = await persistProfile({
         ...input,
         uid: session.uid,
         careerRecommendations: profile?.careerRecommendations ?? [],
         requiredSkillsForTarget: careerChanged ? [] : (profile?.requiredSkillsForTarget ?? []),
         updatedAt: new Date().toISOString(),
       });
-      setStatusNotice('Student profile saved.');
-      setActiveTab('command');
+      setStatusNotice(
+        outcome === 'sync_pending'
+          ? 'Profile saved locally (cloud sync pending).'
+          : 'Student profile saved.',
+      );
+      if (outcome === 'synced') {
+        setActiveTab('command');
+      }
     }, 'Failed to save student profile.');
   };
 
@@ -181,14 +220,18 @@ export function useCareerOsHandlers(
       try {
         const analysis = await analyzeStudentProfile(input, session.getIdToken);
         setLastMetrics(analysis.metrics);
-        await persistProfile({
+        const outcome = await persistProfile({
           ...input,
           uid: session.uid,
           careerRecommendations: analysis.careerRecommendations,
           requiredSkillsForTarget: analysis.requiredSkillsForTarget,
           updatedAt: new Date().toISOString(),
         });
-        setStatusNotice('Profile saved and career fit recommendations updated by Gemini.');
+        setStatusNotice(
+          outcome === 'sync_pending'
+            ? 'Career recommendations updated; profile saved locally (cloud sync pending).'
+            : 'Profile saved and career fit recommendations updated by Gemini.',
+        );
       } catch (err) {
         // Persist profile even if AI endpoint fails so user edits are never lost.
         const careerChanged = profile ? profile.targetCareer !== input.targetCareer : true;
@@ -224,22 +267,44 @@ export function useCareerOsHandlers(
   const handleGenerateRoadmap = async (horizonDays: 30 | 90) => {
     if (!session || !profile) return;
     setStatusNotice(null);
+    setAiGenerationFailed(false);
     await runBusyAction(async () => {
-      const existing = roadmapRef.current;
-      const res = await generateAdaptiveRoadmap(
-        {
-          profile: toProfileInput(profile),
-          horizonDays,
-          ...(existing ? { forceRefresh: true } : {}),
-        },
-        session.getIdToken,
-      );
-      setLastMetrics(res.metrics);
-      const nextRoadmap = existing ? mergeConcurrentRoadmaps(res.roadmap, existing) : res.roadmap;
-      await persistRoadmap(nextRoadmap, existing?.updatedAt);
-      setStatusNotice(`Generated ${String(horizonDays)}-day adaptive skill tree.`);
-      setActiveTab('roadmap');
+      try {
+        const existing = roadmapRef.current;
+        const res = await generateAdaptiveRoadmap(
+          {
+            profile: toProfileInput(profile),
+            horizonDays,
+            ...(existing ? { forceRefresh: true } : {}),
+          },
+          session.getIdToken,
+        );
+        setLastMetrics(res.metrics);
+        const nextRoadmap = existing ? mergeConcurrentRoadmaps(res.roadmap, existing) : res.roadmap;
+        await persistRoadmap(nextRoadmap, existing?.updatedAt);
+        setStatusNotice(`Generated ${String(horizonDays)}-day adaptive skill tree.`);
+        setActiveTab('roadmap');
+      } catch (err) {
+        setAiGenerationFailed(true);
+        throw err;
+      }
     }, 'Failed to generate roadmap.');
+  };
+
+  const handleLoadStarterRoadmap = async (horizonDays: 30 | 90) => {
+    if (!session || !profile) return;
+    setStatusNotice(null);
+    await runGuardedAction(async () => {
+      const existing = roadmapRef.current;
+      const starter = buildDeterministicStarterRoadmap(profile, horizonDays);
+      const nextRoadmap = existing ? mergeConcurrentRoadmaps(starter, existing) : starter;
+      await persistRoadmap(nextRoadmap, existing?.updatedAt);
+      setAiGenerationFailed(false);
+      setStatusNotice(
+        `Loaded offline ${String(horizonDays)}-day deterministic starter template (non-AI fallback).`,
+      );
+      setActiveTab('roadmap');
+    }, 'Failed to initialize offline starter plan.');
   };
 
   const handleToggleMissionStep = async (nodeId: string, stepId: string) => {
@@ -747,8 +812,44 @@ export function useCareerOsHandlers(
   const handleRetryCloudSync = async () => {
     if (!session) return;
     await runBusyAction(async () => {
-      const res = await ws.hydrateWorkspace(session);
-      if (res.failedSlices.length === 0 && res.corruptedSlices.length === 0) {
+      const pendingBefore = [...pendingSyncSlices];
+      const remoteResult = await ws.hydrateWorkspace(session);
+
+      if (pendingBefore.includes('profile') && !remoteResult.failedSlices.includes('profile')) {
+        const localProfile = readLocalSlice(session.uid, 'profile', StudentProfileSchema);
+        const remoteProfile = remoteResult.state.profile;
+        if (
+          localProfile &&
+          (!remoteProfile || localProfile.updatedAt >= remoteProfile.updatedAt)
+        ) {
+          await saveStudentProfile(session.uid, session.mode, localProfile);
+          setProfile(localProfile);
+        }
+      }
+
+      if (pendingBefore.includes('roadmap') && !remoteResult.failedSlices.includes('roadmap')) {
+        const localRoadmap = readLocalSlice(session.uid, 'roadmap', AdaptiveRoadmapSchema);
+        const remoteRoadmap = remoteResult.state.roadmap;
+        if (
+          localRoadmap &&
+          (!remoteRoadmap || localRoadmap.updatedAt >= remoteRoadmap.updatedAt)
+        ) {
+          const merged = await saveActiveRoadmap(
+            session.uid,
+            session.mode,
+            localRoadmap,
+            remoteRoadmap?.updatedAt,
+          );
+          setRoadmap(merged);
+        }
+      }
+
+      const finalResult = await ws.hydrateWorkspace(session);
+      if (
+        finalResult.failedSlices.length === 0 &&
+        finalResult.corruptedSlices.length === 0 &&
+        finalResult.pendingSyncSlices.length === 0
+      ) {
         setErrorBanner(null);
         setStatusNotice('Cloud workspace synchronized cleanly.');
       }
@@ -763,10 +864,12 @@ export function useCareerOsHandlers(
     simulatedRoadmap,
     simScenario,
     simVerificationNotes,
+    aiGenerationFailed,
     handleSaveProfileOnly,
     handleAnalyzeAndSave,
     handleApplyRecommendation,
     handleGenerateRoadmap,
+    handleLoadStarterRoadmap,
     handleToggleMissionStep,
     handleUpdateNodeStatus,
     handleQuickRecalculate,
