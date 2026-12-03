@@ -55,6 +55,30 @@ export async function analyzePublicGitHubProfile(params: {
     if (userRes.status === 404) {
       throw new AppHttpError(404, 'GITHUB_USER_NOT_FOUND', `GitHub user "${username}" was not found.`);
     }
+
+    const isRateLimited =
+      userRes.status === 429 ||
+      reposRes.status === 429 ||
+      (userRes.status === 403 && userRes.headers.get('x-ratelimit-remaining') === '0') ||
+      (reposRes.status === 403 && reposRes.headers.get('x-ratelimit-remaining') === '0') ||
+      (userRes.status === 403 && reposRes.status === 403 && !githubToken);
+
+    if (isRateLimited) {
+      const resetEpochSec = Number(
+        userRes.headers.get('x-ratelimit-reset') ?? reposRes.headers.get('x-ratelimit-reset') ?? 0,
+      );
+      const waitMinutes =
+        resetEpochSec > 0
+          ? Math.max(1, Math.ceil((resetEpochSec * 1000 - Date.now()) / 60_000))
+          : null;
+      const retryWindow = waitMinutes ? `in ~${String(waitMinutes)} min` : 'shortly';
+      throw new AppHttpError(
+        429,
+        'GITHUB_RATE_LIMITED',
+        `GitHub public API rate limit reached on the shared server. No private token is required—please retry ${retryWindow}, or continue tracking project milestones directly.`,
+      );
+    }
+
     if (!userRes.ok || !reposRes.ok) {
       throw new AppHttpError(
         502,

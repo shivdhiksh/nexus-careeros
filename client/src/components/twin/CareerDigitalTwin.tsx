@@ -61,7 +61,7 @@ export function CareerDigitalTwin({
 
   if (!roadmap) {
     return (
-      <section className="rounded-xl border border-[#2A2F3D] bg-[#12141A] p-8 text-center space-y-3">
+      <section className="rounded-xl border border-[#2A2F3D] bg-[#12141A] p-8 text-center space-y-4">
         <Layers className="h-9 w-9 text-[#E04F67] mx-auto" aria-hidden="true" />
         <h1 className="font-display text-xl font-bold text-[#EDF0F5]">
           Career Digital Twin Requires an Active Roadmap
@@ -70,6 +70,17 @@ export function CareerDigitalTwin({
           Generate your initial 30-day or 90-day roadmap first so the Digital Twin can run
           before-and-after simulations against your baseline.
         </p>
+        {onNavigate && (
+          <div>
+            <button
+              type="button"
+              onClick={() => onNavigate('roadmap')}
+              className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-[#9E1B32] hover:bg-[#B81D3A] text-white text-sm font-medium cursor-pointer"
+            >
+              Open Career Roadmap
+            </button>
+          </div>
+        )}
       </section>
     );
   }

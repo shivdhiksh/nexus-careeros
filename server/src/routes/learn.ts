@@ -14,18 +14,19 @@ import { getAuthenticatedUid } from '../middleware/auth.js';
 import { validateBody } from '../middleware/validate.js';
 import type { AIProvider } from '../services/aiProvider.js';
 import type { UserScopedCache } from '../services/cache.js';
+import { boundedString, respondIfCached } from './routeHelpers.js';
 
 const AIPracticeQuestionSchema = z.object({
   id: z.string().min(1).max(60).optional(),
-  question: z.string().trim().min(10).max(1200).transform((s) => (s.length > 395 ? `${s.slice(0, 392).trimEnd()}...` : s)),
-  options: z.array(z.string().trim().min(1).max(400).transform((s) => (s.length > 195 ? `${s.slice(0, 192).trimEnd()}...` : s))).min(4).max(4),
+  question: boundedString(10, 395),
+  options: z.array(boundedString(1, 195)).min(4).max(4),
   correctIndex: z.number().int().min(0).max(3),
-  explanation: z.string().trim().min(10).max(1200).transform((s) => (s.length > 395 ? `${s.slice(0, 392).trimEnd()}...` : s)),
+  explanation: boundedString(10, 395),
 });
 
 const AIPracticeOutputSchema = z.object({
   questions: z.array(AIPracticeQuestionSchema).min(3).max(4),
-  revisionTip: z.string().trim().min(10).max(1200).transform((s) => (s.length > 395 ? `${s.slice(0, 392).trimEnd()}...` : s)),
+  revisionTip: boundedString(10, 395),
 });
 
 const AIResourcesOutputSchema = z.object({
@@ -46,16 +47,7 @@ export function createLearnRouter(params: {
         const body = req.body as LearnPracticeRequest;
         const uid = getAuthenticatedUid(req);
         const cacheKey = params.cache.buildKey(uid, 'learn-practice', body);
-        const cached = params.cache.get(cacheKey) as
-          | (z.infer<typeof LearnPracticeResponseSchema>)
-          | undefined;
-        if (cached) {
-          res.json({
-            ...cached,
-            metrics: { ...cached.metrics, cacheHit: true, latencyMs: 1 },
-          });
-          return;
-        }
+        if (respondIfCached(params.cache, cacheKey, res)) return;
 
         const safeSkill = sanitizeUntrustedText(body.skill, 80);
         const safeCareer = sanitizeUntrustedText(body.targetCareer, 120);
@@ -100,16 +92,7 @@ export function createLearnRouter(params: {
         const body = req.body as LearnResourcesRequest;
         const uid = getAuthenticatedUid(req);
         const cacheKey = params.cache.buildKey(uid, 'learn-resources', body);
-        const cached = params.cache.get(cacheKey) as
-          | z.infer<typeof LearnResourcesResponseSchema>
-          | undefined;
-        if (cached) {
-          res.json({
-            ...cached,
-            metrics: { ...cached.metrics, cacheHit: true, latencyMs: 1 },
-          });
-          return;
-        }
+        if (respondIfCached(params.cache, cacheKey, res)) return;
 
         const safeSkill = sanitizeUntrustedText(body.skill, 80);
         const safeCareer = sanitizeUntrustedText(body.targetCareer, 120);

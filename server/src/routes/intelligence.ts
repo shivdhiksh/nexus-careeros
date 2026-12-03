@@ -11,6 +11,7 @@ import { getAuthenticatedUid } from '../middleware/auth.js';
 import { validateBody } from '../middleware/validate.js';
 import type { AIProvider } from '../services/aiProvider.js';
 import type { UserScopedCache } from '../services/cache.js';
+import { respondIfCached } from './routeHelpers.js';
 
 const LiveIntelligenceOutputSchema = z.object({
   summary: z.string().min(10).max(800),
@@ -31,14 +32,7 @@ export function createIntelligenceRouter(params: {
         const body = req.body as LiveIntelligenceRequest;
         const uid = getAuthenticatedUid(req);
         const cacheKey = params.cache.buildKey(uid, 'live-trends', body);
-        const cached = params.cache.get(cacheKey) as LiveCareerIntelligence | undefined;
-        if (cached) {
-          res.json({
-            ...cached,
-            metrics: { ...cached.metrics, cacheHit: true, latencyMs: 1 },
-          });
-          return;
-        }
+        if (respondIfCached(params.cache, cacheKey, res)) return;
 
         const cleanCareer = sanitizeUntrustedText(body.targetCareer, 120);
         const currentYear = String(new Date().getUTCFullYear());

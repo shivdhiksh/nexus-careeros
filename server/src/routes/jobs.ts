@@ -11,6 +11,7 @@ import { getAuthenticatedUid } from '../middleware/auth.js';
 import { validateBody } from '../middleware/validate.js';
 import type { AIProvider } from '../services/aiProvider.js';
 import type { UserScopedCache } from '../services/cache.js';
+import { respondIfCached } from './routeHelpers.js';
 
 const AIJobOutputSchema = z.object({
   heuristicMatchScore: z.number().min(0).max(100),
@@ -47,16 +48,7 @@ export function createJobsRouter(params: {
           branch: body.profile.branch,
           yearOfStudy: body.profile.yearOfStudy,
         });
-        const cached = params.cache.get(cacheKey) as
-          | z.infer<typeof JobMatchAnalysisSchema>
-          | undefined;
-        if (cached) {
-          res.json({
-            ...cached,
-            metrics: { ...cached.metrics, cacheHit: true, latencyMs: 1 },
-          });
-          return;
-        }
+        if (respondIfCached(params.cache, cacheKey, res)) return;
 
         const aiResult = await params.aiProvider.generateStructured({
           uid,

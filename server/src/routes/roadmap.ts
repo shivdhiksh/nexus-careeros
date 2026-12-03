@@ -17,14 +17,7 @@ import { validateBody } from '../middleware/validate.js';
 import type { AIProvider } from '../services/aiProvider.js';
 import type { UserScopedCache } from '../services/cache.js';
 import { reconcileAdaptiveRoadmap } from '../services/roadmapDiff.js';
-
-const clampedString = (minLen: number, maxOut: number) =>
-  z
-    .string()
-    .trim()
-    .min(minLen)
-    .max(4000)
-    .transform((s) => (s.length > maxOut ? `${s.slice(0, maxOut - 3).trimEnd()}...` : s));
+import { boundedString as clampedString, respondIfCached } from './routeHelpers.js';
 
 const AIRoadmapNodeSchema = RoadmapNodeSchema.extend({
   title: clampedString(2, 140),
@@ -148,18 +141,7 @@ export function createRoadmapRouter(params: {
         const { profile, horizonDays, forceRefresh } = req.body as GenerateRoadmapRequest;
         const uid = getAuthenticatedUid(req);
         const cacheKey = params.cache.buildKey(uid, 'roadmap-generate', { profile, horizonDays });
-        if (!forceRefresh) {
-          const cached = params.cache.get(cacheKey) as
-            | { roadmap: AdaptiveRoadmap; graphStats: unknown; metrics: Record<string, unknown> }
-            | undefined;
-          if (cached) {
-            res.json({
-              ...cached,
-              metrics: { ...cached.metrics, cacheHit: true, latencyMs: 1 },
-            });
-            return;
-          }
-        }
+        if (!forceRefresh && respondIfCached(params.cache, cacheKey, res)) return;
 
         const compactProfile = {
           branch: profile.branch,

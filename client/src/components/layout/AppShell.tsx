@@ -28,6 +28,78 @@ export type ActiveTabId =
   | 'jobs'
   | 'agent';
 
+export interface NavItemConfig {
+  id: ActiveTabId;
+  label: string;
+  shortLabel: string;
+  icon: typeof Compass;
+  requiresProfile?: boolean;
+  requiresRoadmap?: boolean;
+}
+
+export const NAV_ITEMS: NavItemConfig[] = [
+  { id: 'command', label: 'Command Center', shortLabel: 'Command', icon: Compass },
+  { id: 'profile', label: 'AI Discovery', shortLabel: 'Profile', icon: UserCheck },
+  {
+    id: 'roadmap',
+    label: 'Career Roadmap',
+    shortLabel: 'Roadmap',
+    icon: GitBranch,
+    requiresProfile: true,
+  },
+  {
+    id: 'learn',
+    label: 'Learn & Upskill',
+    shortLabel: 'Learn',
+    icon: GraduationCap,
+    requiresProfile: true,
+  },
+  {
+    id: 'projects',
+    label: 'Build & Showcase',
+    shortLabel: 'Projects',
+    icon: FolderGit2,
+    requiresProfile: true,
+  },
+  {
+    id: 'twin',
+    label: 'Career Digital Twin',
+    shortLabel: 'Twin',
+    icon: Layers,
+    requiresProfile: true,
+    requiresRoadmap: true,
+  },
+  {
+    id: 'radar',
+    label: 'Opportunity Radar',
+    shortLabel: 'Radar',
+    icon: Radar,
+    requiresProfile: true,
+  },
+  {
+    id: 'identity',
+    label: 'Identity & Interview',
+    shortLabel: 'Identity',
+    icon: FileCheck2,
+    requiresProfile: true,
+  },
+  {
+    id: 'jobs',
+    label: 'Internships & Jobs',
+    shortLabel: 'Jobs',
+    icon: Briefcase,
+    requiresProfile: true,
+  },
+  {
+    id: 'agent',
+    label: 'AI Career Agent',
+    shortLabel: 'Agent',
+    icon: Bot,
+    requiresProfile: true,
+    requiresRoadmap: true,
+  },
+];
+
 interface AppShellProps {
   activeTab: ActiveTabId;
   onSelectTab: (tab: ActiveTabId) => void;
@@ -36,21 +108,9 @@ interface AppShellProps {
   health: SystemHealthStatus | null;
   lastMetrics: AIMetrics | null;
   hasProfile: boolean;
+  hasRoadmap: boolean;
   children: ReactNode;
 }
-
-const NAV_ITEMS: Array<{ id: ActiveTabId; label: string; shortLabel: string; icon: typeof Compass }> = [
-  { id: 'command', label: 'Command Center', shortLabel: 'Command', icon: Compass },
-  { id: 'profile', label: 'AI Discovery', shortLabel: 'Profile', icon: UserCheck },
-  { id: 'roadmap', label: 'Career Roadmap', shortLabel: 'Roadmap', icon: GitBranch },
-  { id: 'learn', label: 'Learn & Upskill', shortLabel: 'Learn', icon: GraduationCap },
-  { id: 'projects', label: 'Build & Showcase', shortLabel: 'Projects', icon: FolderGit2 },
-  { id: 'twin', label: 'Career Digital Twin', shortLabel: 'Twin', icon: Layers },
-  { id: 'radar', label: 'Opportunity Radar', shortLabel: 'Radar', icon: Radar },
-  { id: 'identity', label: 'Identity & Interview', shortLabel: 'Identity', icon: FileCheck2 },
-  { id: 'jobs', label: 'Internships & Jobs', shortLabel: 'Jobs', icon: Briefcase },
-  { id: 'agent', label: 'AI Career Agent', shortLabel: 'Agent', icon: Bot },
-];
 
 export function AppShell({
   activeTab,
@@ -60,6 +120,7 @@ export function AppShell({
   health,
   lastMetrics,
   hasProfile,
+  hasRoadmap,
   children,
 }: AppShellProps) {
   return (
@@ -136,31 +197,41 @@ export function AppShell({
 
         <nav
           aria-label="Career OS modules"
-          className="max-w-7xl mx-auto px-4 sm:px-6 pb-2 flex items-center gap-1.5 overflow-x-auto"
+          className="max-w-7xl mx-auto px-4 sm:px-6 pb-2.5 flex flex-wrap items-center gap-1.5"
         >
           {NAV_ITEMS.map((item) => {
             const Icon = item.icon;
             const isActive = activeTab === item.id;
-            const disabled = !hasProfile && item.id !== 'profile' && item.id !== 'command';
+            const needsSetup =
+              (Boolean(item.requiresProfile) && !hasProfile) ||
+              (Boolean(item.requiresRoadmap) && !hasRoadmap);
 
             return (
               <button
                 key={item.id}
                 type="button"
                 onClick={() => onSelectTab(item.id)}
-                disabled={disabled}
                 aria-current={isActive ? 'page' : undefined}
-                className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-md text-xs sm:text-sm font-medium whitespace-nowrap transition-colors border ${
+                title={
+                  needsSetup
+                    ? `${item.label} (view setup requirements)`
+                    : item.label
+                }
+                className={`inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-md text-xs font-medium whitespace-nowrap transition-colors border cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E04F67] focus-visible:ring-offset-2 focus-visible:ring-offset-[#090A0D] ${
                   isActive
                     ? 'bg-[#9E1B32] border-[#E04F67] text-white'
-                    : disabled
-                      ? 'bg-[#12141A]/40 border-transparent text-[#8E98AB] cursor-not-allowed'
-                      : 'bg-[#12141A] border-[#2A2F3D] text-[#A6B0C0] hover:text-[#EDF0F5] hover:border-[#41495E]'
+                    : 'bg-[#12141A] border-[#2A2F3D] text-[#B7C0CF] hover:text-[#EDF0F5] hover:border-[#4B556E]'
                 }`}
               >
-                <Icon className="h-4 w-4" aria-hidden="true" />
-                <span className="hidden sm:inline">{item.label}</span>
-                <span className="sm:hidden">{item.shortLabel}</span>
+                <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span className="hidden md:inline">{item.label}</span>
+                <span className="md:hidden">{item.shortLabel}</span>
+                {needsSetup && !isActive && (
+                  <span
+                    className="h-1.5 w-1.5 rounded-full bg-[#E04F67]/80 shrink-0"
+                    aria-hidden="true"
+                  />
+                )}
               </button>
             );
           })}

@@ -17,6 +17,7 @@ import { getAuthenticatedUid } from '../middleware/auth.js';
 import { validateBody } from '../middleware/validate.js';
 import type { AIProvider } from '../services/aiProvider.js';
 import type { UserScopedCache } from '../services/cache.js';
+import { respondIfCached } from './routeHelpers.js';
 
 const AIResumeOutputSchema = z.object({
   heuristicCompatibilityScore: z.number().min(0).max(100),
@@ -63,16 +64,7 @@ export function createIdentityRouter(params: {
           currentSkills: body.currentSkills,
           missingSkills: body.missingSkills,
         });
-        const cached = params.cache.get(cacheKey) as
-          | z.infer<typeof ResumeAnalysisResultSchema>
-          | undefined;
-        if (cached) {
-          res.json({
-            ...cached,
-            metrics: { ...cached.metrics, cacheHit: true, latencyMs: 1 },
-          });
-          return;
-        }
+        if (respondIfCached(params.cache, cacheKey, res)) return;
 
         const aiResult = await params.aiProvider.generateStructured({
           uid,
@@ -112,17 +104,7 @@ export function createIdentityRouter(params: {
           safeCareer,
           missingSkills: body.missingSkills,
         });
-
-        const cached = params.cache.get(cacheKey) as
-          | { questions: z.infer<typeof InterviewQuestionSchema>[]; metrics: Record<string, unknown> }
-          | undefined;
-        if (cached) {
-          res.json({
-            ...cached,
-            metrics: { ...cached.metrics, cacheHit: true, latencyMs: 1 },
-          });
-          return;
-        }
+        if (respondIfCached(params.cache, cacheKey, res)) return;
 
         const aiResult = await params.aiProvider.generateStructured({
           uid,

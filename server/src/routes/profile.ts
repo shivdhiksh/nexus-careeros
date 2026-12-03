@@ -11,6 +11,7 @@ import { getAuthenticatedUid } from '../middleware/auth.js';
 import { validateBody } from '../middleware/validate.js';
 import type { AIProvider } from '../services/aiProvider.js';
 import type { UserScopedCache } from '../services/cache.js';
+import { respondIfCached } from './routeHelpers.js';
 
 const ProfileAnalysisOutputSchema = z.object({
   careerRecommendations: z.array(CareerRecommendationSchema).min(2).max(4),
@@ -46,17 +47,7 @@ export function createProfileRouter(params: {
         const input = req.body as StudentProfileInput;
         const uid = getAuthenticatedUid(req);
         const cacheKey = params.cache.buildKey(uid, 'profile-analyze', input);
-        const cached = params.cache.get(cacheKey) as
-          | (z.infer<typeof ProfileAnalysisOutputSchema> & { metrics: unknown })
-          | undefined;
-
-        if (cached) {
-          res.json({
-            ...cached,
-            metrics: { ...(cached.metrics as object), cacheHit: true, latencyMs: 1 },
-          });
-          return;
-        }
+        if (respondIfCached(params.cache, cacheKey, res)) return;
 
         const aiResult = await params.aiProvider.generateStructured({
           uid,

@@ -1,8 +1,71 @@
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test } from '@playwright/test';
 
+const DEPENDENT_TABS = [
+  { label: 'Career Roadmap', heading: /Initialize Your Student Profile to Unlock Career Roadmap/i },
+  { label: 'Learn & Upskill', heading: /Initialize Your Student Profile to Unlock Learn & Upskill/i },
+  { label: 'Build & Showcase', heading: /Initialize Your Student Profile to Unlock Build & Showcase/i },
+  { label: 'Career Digital Twin', heading: /Initialize Your Student Profile to Unlock Career Digital Twin/i },
+  { label: 'Opportunity Radar', heading: /Initialize Your Student Profile to Unlock Opportunity Radar/i },
+  { label: 'Identity & Interview', heading: /Initialize Your Student Profile to Unlock Identity & Interview/i },
+  { label: 'Internships & Jobs', heading: /Initialize Your Student Profile to Unlock Internships & Jobs/i },
+  { label: 'AI Career Agent', heading: /Initialize Your Student Profile to Unlock AI Career Agent/i },
+] as const;
+
 test.describe('NEXUS AI Complete Student Journey & WCAG 2.2 AA Accessibility', () => {
-  test('completes full student onboarding, roadmap completion, Digital Twin simulation, projects, and AI agent patch workflow', async ({
+  test('allows keyboard & mouse navigation to every module before onboarding without blocked cursors or horizontal nav scroll', async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto('/');
+
+    const nav = page.getByRole('navigation', { name: 'Career OS modules' });
+    await expect(nav).toBeVisible();
+
+    // No horizontal overflow on the navbar or document at desktop viewport
+    const overflowCheck = await page.evaluate(() => {
+      const navEl = document.querySelector('nav[aria-label="Career OS modules"]');
+      return {
+        docOverflow: document.documentElement.scrollWidth > document.documentElement.clientWidth,
+        navOverflow: navEl ? navEl.scrollWidth > navEl.clientWidth : true,
+      };
+    });
+    expect(overflowCheck.docOverflow).toBe(false);
+    expect(overflowCheck.navOverflow).toBe(false);
+
+    // Every nav button must be enabled, interactive (never cursor-not-allowed), and render a valid screen
+    const buttons = nav.locator('button');
+    const buttonCount = await buttons.count();
+    expect(buttonCount).toBe(10);
+    for (let i = 0; i < buttonCount; i += 1) {
+      const btn = buttons.nth(i);
+      await expect(btn).toBeEnabled();
+      const cursor = await btn.evaluate((el) => getComputedStyle(el).cursor);
+      expect(cursor).not.toBe('not-allowed');
+    }
+
+    // Clicking each dependent tab before onboarding renders a clear prerequisite gate with working CTA
+    for (const tab of DEPENDENT_TABS) {
+      await nav.getByRole('button', { name: tab.label }).click();
+      await expect(page.getByRole('heading', { name: tab.heading })).toBeVisible();
+      await expect(page.getByRole('button', { name: /Configure Student Profile/i })).toBeVisible();
+    }
+
+    // Keyboard activation (focus + Enter / Space) transitions cleanly to Profile onboarding
+    const twinNavBtn = nav.getByRole('button', { name: 'Career Digital Twin' });
+    await twinNavBtn.focus();
+    await page.keyboard.press('Enter');
+    await expect(
+      page.getByRole('heading', { name: /Initialize Your Student Profile to Unlock Career Digital Twin/i }),
+    ).toBeVisible();
+
+    const configureBtn = page.getByRole('button', { name: /Configure Student Profile/i });
+    await configureBtn.focus();
+    await page.keyboard.press('Space');
+    await expect(page.getByLabel(/Full Name/i)).toBeVisible();
+  });
+
+  test('completes full student onboarding, pre-roadmap gates, Digital Twin simulation, projects, and AI agent patch workflow', async ({
     page,
   }) => {
     const consoleErrors: string[] = [];
@@ -24,7 +87,6 @@ test.describe('NEXUS AI Complete Student Journey & WCAG 2.2 AA Accessibility', (
     const res = await page.goto('/');
     expect(res?.status()).toBe(200);
 
-    // Ensure no early runtime crash occurred
     await page.waitForTimeout(500);
     expect(pageErrors, `Page errors: ${pageErrors.join('; ')}`).toEqual([]);
     expect(consoleErrors, `Console errors: ${consoleErrors.join('; ')}`).toEqual([]);
@@ -34,7 +96,6 @@ test.describe('NEXUS AI Complete Student Journey & WCAG 2.2 AA Accessibility', (
       page.getByRole('heading', { name: /Initialize Your Career Intelligence Profile/i }),
     ).toBeVisible();
 
-    // Run Axe accessibility audit on initial landing
     const landingAxe = await new AxeBuilder({ page })
       .withTags(['wcag2a', 'wcag2aa', 'wcag22aa'])
       .analyze();
@@ -50,8 +111,15 @@ test.describe('NEXUS AI Complete Student Journey & WCAG 2.2 AA Accessibility', (
       page.getByRole('heading', { name: /Personalized Career Fit Analysis/i }),
     ).toBeVisible();
 
-    // 3. Return to Command Center and generate 90-day adaptive roadmap
-    await page.getByRole('button', { name: /Command Center/i }).click();
+    // 2b. Verify roadmap-dependent modules show actionable roadmap prerequisite gate after onboarding
+    await page.getByRole('button', { name: /Career Digital Twin/i }).click();
+    await expect(
+      page.getByRole('heading', { name: /Generate an Active Roadmap to Unlock Career Digital Twin/i }),
+    ).toBeVisible();
+    await expect(page.getByRole('button', { name: /Generate 90-Day AI Roadmap/i })).toBeVisible();
+
+    // 3. Click Back to Command Center on the prerequisite gate and generate 90-day adaptive roadmap
+    await page.getByRole('button', { name: /Back to Command Center/i }).click();
     await expect(page.getByText(/PLANNING ESTIMATE · NOT A GUARANTEED OUTCOME/i)).toBeVisible();
     await page.getByRole('button', { name: /Generate AI Roadmap/i }).click();
 
@@ -62,7 +130,6 @@ test.describe('NEXUS AI Complete Student Journey & WCAG 2.2 AA Accessibility', (
     await page.getByRole('button', { name: /Complete Milestone/i }).click();
     await expect(page.getByText(/1\/5 milestones completed/i)).toBeVisible();
 
-    // Run Axe audit on Skill Tree view
     const treeAxe = await new AxeBuilder({ page })
       .withTags(['wcag2a', 'wcag2aa', 'wcag22aa'])
       .analyze();
@@ -93,7 +160,7 @@ test.describe('NEXUS AI Complete Student Journey & WCAG 2.2 AA Accessibility', (
     await page.getByRole('button', { name: /Discover via Search Grounding/i }).click();
     await expect(page.getByText(/Google Summer of Code Official Portal/i)).toBeVisible();
 
-    // 9. Block 6: Professional Identity resume alignment & Axe check
+    // 9. Block 6: Professional Identity resume alignment
     await page.getByRole('button', { name: /Identity & Interview/i }).click();
     await page
       .getByLabel(/Paste Resume Text/i)
@@ -117,7 +184,6 @@ test.describe('NEXUS AI Complete Student Journey & WCAG 2.2 AA Accessibility', (
     await page.getByRole('button', { name: /Accept & Apply/i }).click();
     await expect(page.getByText(/Accepted AI Agent patch/i)).toBeVisible();
 
-    // Final Axe audit on AI Career Agent view
     const agentAxe = await new AxeBuilder({ page })
       .withTags(['wcag2a', 'wcag2aa', 'wcag22aa'])
       .analyze();
@@ -127,7 +193,7 @@ test.describe('NEXUS AI Complete Student Journey & WCAG 2.2 AA Accessibility', (
     expect(pageErrors).toEqual([]);
   });
 
-  test('renders cleanly at mobile viewport (390x844) without horizontal overflow', async ({
+  test('renders cleanly at mobile viewport (390x844) with all nav items reachable and zero horizontal overflow', async ({
     page,
   }) => {
     await page.setViewportSize({ width: 390, height: 844 });
@@ -140,6 +206,12 @@ test.describe('NEXUS AI Complete Student Journey & WCAG 2.2 AA Accessibility', (
       () => document.documentElement.scrollWidth > document.documentElement.clientWidth,
     );
     expect(hasHorizontalOverflow).toBe(false);
+
+    // Mobile click on Agent nav item works with zero overflow and opens prerequisite gate
+    await page.getByRole('navigation', { name: 'Career OS modules' }).getByRole('button', { name: /Agent/i }).click();
+    await expect(
+      page.getByRole('heading', { name: /Initialize Your Student Profile to Unlock AI Career Agent/i }),
+    ).toBeVisible();
 
     const mobileAxe = await new AxeBuilder({ page })
       .withTags(['wcag2a', 'wcag2aa', 'wcag22aa'])

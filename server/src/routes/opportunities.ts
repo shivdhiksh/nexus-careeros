@@ -10,6 +10,7 @@ import { getAuthenticatedUid } from '../middleware/auth.js';
 import { validateBody } from '../middleware/validate.js';
 import type { AIProvider } from '../services/aiProvider.js';
 import type { UserScopedCache } from '../services/cache.js';
+import { respondIfCached } from './routeHelpers.js';
 
 const AIGroundedOpportunitySchema = z.object({
   summary: z.string().trim().min(10).max(600),
@@ -34,17 +35,7 @@ export function createOpportunitiesRouter(params: {
           ...body,
           currentYear,
         });
-        const cached = params.cache.get(cacheKey) as
-          | z.infer<typeof OpportunityDiscoverResponseSchema>
-          | undefined;
-
-        if (cached) {
-          res.json({
-            ...cached,
-            metrics: { ...cached.metrics, cacheHit: true, latencyMs: 1 },
-          });
-          return;
-        }
+        if (respondIfCached(params.cache, cacheKey, res)) return;
 
         const safeCareer = sanitizeUntrustedText(body.targetCareer, 120);
         const categoryLabel = body.category.replace('_', ' ');

@@ -97,7 +97,7 @@ Instead of destructive roadmap regeneration, the **Career Digital Twin** (`Caree
 ## 6. Practical Real-World Usability
 
 - **Honest Anti-Hallucination Design:** No fabricated jobs, salaries, or hidden ATS percentages. Search-grounded links display retrieved URLs, timestamps, and explicit verification disclaimers.
-- **Responsive Accessible UI:** Code-split route chunks (`15–36 kB` each), non-blocking `<main id="main-content">` rendering, high-contrast obsidian-graphite-crimson palette, WCAG 2.2 AA verified via `@axe-core/playwright`, and verified zero horizontal overflow on `390x844` mobile viewports.
+- **Responsive Accessible Navigation & Prerequisite Flows:** All 10 navigation destinations use responsive wrapping with zero horizontal nav overflow and full mouse/touch/keyboard (`Tab`, `Enter`, `Space`) access from startup—never blocked by `disabled` or `cursor-not-allowed` states. Visiting a module before onboarding or roadmap creation renders an actionable prerequisite screen (`ModulePrerequisiteGate`) with direct actions to configure the student profile or generate a roadmap. Code-split route chunks (`15–36 kB` each), non-blocking `<main id="main-content">` rendering, WCAG 2.2 AA contrast & focus rings, `prefers-reduced-motion` support, and verified zero horizontal overflow on desktop (`1280x800`) and mobile (`390x844`).
 - **Graceful Degradation:** Automatic `localStorage` persistence on local sessions or network interruptions, with explicit `Retry Cloud Sync` banner recovery.
 
 ---
@@ -142,7 +142,7 @@ npm start         # Serves built API + SPA on PORT (default 8080)
 ```bash
 npm run lint          # Builds @nexus/shared declarations + ESLint strict TS & jsx-a11y
 npm run typecheck     # Typechecks shared, server, and client
-npm test              # Runs Vitest suite (9 files, 41 tests)
+npm test              # Runs Vitest suite (11 files, 48 tests)
 npm run test:e2e      # Runs Playwright E2E + Axe WCAG 2.2 AA suite
 npm run verify:live   # Isolated verification of Gemini, Nemotron, and Firebase Admin
 npm run audit:deps    # Runs npm audit --omit=dev
@@ -162,7 +162,7 @@ npm run audit:deps    # Runs npm audit --omit=dev
 
 1. **Anonymous Auth Identity Scope:** Firebase Anonymous Auth stores session credentials in browser IndexedDB (`await auth.authStateReady()`), recovering state cleanly across page refreshes in the same browser profile—**it does not support automatic cross-device recovery** without adding federated login (Google/Email linking).
 2. **Planning & Heuristic Estimates:** Readiness scores, resume alignment scores, and JD match scores are deterministic/AI heuristics built for personal study planning, not proprietary ATS metrics or placement guarantees.
-3. **Unauthenticated GitHub Rate Limits:** Without `GITHUB_TOKEN`, shared cloud egress IPs may hit GitHub REST API's 60 req/hr unauthenticated limit (`403` handled cleanly as a `502` notice in `/api/github/analyze`).
+3. **Unauthenticated GitHub Rate Limits:** Without `GITHUB_TOKEN`, shared cloud egress IPs may hit GitHub REST API's 60 req/hr unauthenticated limit (`403`/`429`), which `/api/github/analyze` detects and returns as an actionable `429 GITHUB_RATE_LIMITED` wait-window message without requiring users to provide private tokens or blocking milestone tracking.
 4. **Grounded Search Quota:** Search-grounded endpoints (`/api/opportunities/discover`, `/api/learn/resources`, `/api/intelligence/live-trends`) depend on active Gemini Search Grounding quota; manual opportunity bookmarking and tracking work independently in Firestore.
 
 ---
@@ -179,8 +179,8 @@ npm run audit:deps    # Runs npm audit --omit=dev
 
 - **Lint (`npm run lint`):** Passed (`0` errors, `0` warnings).
 - **Typecheck (`npm run typecheck`):** Passed (`@nexus/shared`, `@nexus/server`, `@nexus/client`).
-- **Vitest (`npm test`):** **9/9 files, 41/41 tests passed** (readiness math, DAG validation, concurrent merge & `undefined` sanitization, PII scrubbing, quota/cache/rate-limit/CORS isolation, fallback timeout bounds, all 8-block routes, and static `firestore.rules` checks).
-- **Playwright + Axe (`npm run test:e2e`):** **2/2 specs passed** against isolated `e2eTestServer.ts` (full 8-block journey, WCAG 2.2 AA zero-violation scans, `390x844` mobile overflow check).
+- **Vitest (`npm test`):** **11/11 files, 48/48 tests passed** (readiness math, DAG validation, client roadmap/agent state transitions, GitHub 429 rate-limit recovery, concurrent merge & `undefined` sanitization, PII scrubbing, quota/cache/rate-limit/CORS isolation, fallback timeout bounds, all 8-block routes, and static `firestore.rules` checks).
+- **Playwright + Axe (`npm run test:e2e`):** **3/3 specs passed** against isolated `e2eTestServer.ts` (all 10 nav tabs reachable via keyboard & mouse before onboarding with zero nav overflow or `not-allowed` cursors, post-profile pre-roadmap prerequisite gates, full 8-block student journey, WCAG 2.2 AA zero-violation scans, and `390x844` mobile navigation + overflow check).
 - **Lighthouse (`http://localhost:8080` production build):** Accessibility **100**, SEO **100**, Best Practices **96**, Performance **80**.
 - **Live Production Verification (`https://nexus-careeros.onrender.com`):**
   - Extended bundle verification (`VITE_ENABLE_EXTENDED_FIRESTORE=true` confirmed active in `/assets/index-Bg6AjfAl.js`).
