@@ -46,3 +46,5 @@ services:
         sync: false
       - key: VITE_USE_FIREBASE_EMULATOR
         value: "false"
+      - key: VITE_ENABLE_EXTENDED_FIRESTORE
+        value: "true"

@@ -26,6 +26,15 @@ const USE_EXTENDED_FIRESTORE =
   import.meta.env.VITE_ENABLE_EXTENDED_FIRESTORE === 'true' ||
   import.meta.env.VITE_USE_FIREBASE_EMULATOR === 'true';
 
+function isPermissionDeniedError(err: unknown): boolean {
+  if (!(err instanceof Error)) return false;
+  const withCode = err as Error & { code?: unknown };
+  return (
+    withCode.code === 'permission-denied' ||
+    err.message.includes('Missing or insufficient permissions')
+  );
+}
+
 export type WorkspaceSlice =
   | 'profile'
   | 'roadmap'
@@ -302,22 +311,34 @@ export async function loadUserWorkspace(
   let jobsState: JobsState | null = readLocalSlice(uid, 'jobs', JobsStateSchema);
 
   if (extendedSettled) {
+    const extOrder: WorkspaceSlice[] = ['learn', 'opportunities', 'identity', 'jobs'];
+    extendedSettled.forEach((result, idx) => {
+      if (result.status === 'rejected' && !isPermissionDeniedError(result.reason)) {
+        const slice = extOrder[idx];
+        if (slice) failedSlices.push(slice);
+      }
+    });
+
     const [learnRes, opportunitiesRes, identityRes, jobsRes] = extendedSettled;
     if (learnRes.status === 'fulfilled' && learnRes.value.exists()) {
       const parsed = LearnStateSchema.safeParse(learnRes.value.data());
       if (parsed.success) learnState = parsed.data;
+      else corruptedSlices.push('learn');
     }
     if (opportunitiesRes.status === 'fulfilled' && opportunitiesRes.value.exists()) {
       const parsed = OpportunitiesStateSchema.safeParse(opportunitiesRes.value.data());
       if (parsed.success) opportunitiesState = parsed.data;
+      else corruptedSlices.push('opportunities');
     }
     if (identityRes.status === 'fulfilled' && identityRes.value.exists()) {
       const parsed = IdentityStateSchema.safeParse(identityRes.value.data());
       if (parsed.success) identityState = parsed.data;
+      else corruptedSlices.push('identity');
     }
     if (jobsRes.status === 'fulfilled' && jobsRes.value.exists()) {
       const parsed = JobsStateSchema.safeParse(jobsRes.value.data());
       if (parsed.success) jobsState = parsed.data;
+      else corruptedSlices.push('jobs');
     }
   }
 
@@ -357,7 +378,18 @@ export async function saveStudentProfile(
       const clients = await getFirebaseClients();
       if (clients) {
         const { doc, setDoc } = await import('firebase/firestore/lite');
-        await setDoc(doc(clients.db, 'users', uid, 'profile', 'current'), cloudPayload);
+        const profileRef = doc(clients.db, 'users', uid, 'profile', 'current');
+        try {
+          await setDoc(profileRef, cloudPayload);
+        } catch (err) {
+          if (USE_EXTENDED_FIRESTORE && cloudPayload.aptitudeProfile && isPermissionDeniedError(err)) {
+            const legacyPayload: StudentProfile = { ...cloudPayload };
+            delete legacyPayload.aptitudeProfile;
+            await setDoc(profileRef, legacyPayload);
+          } else {
+            throw err;
+          }
+        }
       }
     }
     writeLocalSlice(uid, 'profile', valid);
@@ -452,6 +484,29 @@ export async function saveGitHubAnalysis(
   });
 }
 
+async function writeExtendedCloudSlice(
+  uid: string,
+  collectionName: 'learn' | 'opportunities' | 'identity' | 'applications',
+  docId: 'state' | 'tracked' | 'latest',
+  payload: unknown,
+): Promise<void> {
+  if (!USE_EXTENDED_FIRESTORE) return;
+  const clients = await getFirebaseClients();
+  if (!clients) return;
+  try {
+    const { doc, setDoc } = await import('firebase/firestore/lite');
+    await setDoc(doc(clients.db, 'users', uid, collectionName, docId), payload);
+  } catch (err) {
+    if (isPermissionDeniedError(err)) {
+      console.warn(
+        `[NEXUS-SYNC] Firestore rules for "${collectionName}" not yet published; saved locally until published.`,
+      );
+      return;
+    }
+    throw err;
+  }
+}
+
 export async function saveLearnState(
   uid: string,
   mode: 'firebase' | 'local-session',
@@ -459,12 +514,8 @@ export async function saveLearnState(
 ): Promise<void> {
   const valid = stripUndefinedDeep(LearnStateSchema.parse(state));
   return enqueueSliceWrite(`${uid}:learn`, async () => {
-    if (mode === 'firebase' && USE_EXTENDED_FIRESTORE) {
-      const clients = await getFirebaseClients();
-      if (clients) {
-        const { doc, setDoc } = await import('firebase/firestore/lite');
-        await setDoc(doc(clients.db, 'users', uid, 'learn', 'state'), valid);
-      }
+    if (mode === 'firebase') {
+      await writeExtendedCloudSlice(uid, 'learn', 'state', valid);
     }
     writeLocalSlice(uid, 'learn', valid);
   });
@@ -477,12 +528,8 @@ export async function saveOpportunitiesState(
 ): Promise<void> {
   const valid = stripUndefinedDeep(OpportunitiesStateSchema.parse(state));
   return enqueueSliceWrite(`${uid}:opportunities`, async () => {
-    if (mode === 'firebase' && USE_EXTENDED_FIRESTORE) {
-      const clients = await getFirebaseClients();
-      if (clients) {
-        const { doc, setDoc } = await import('firebase/firestore/lite');
-        await setDoc(doc(clients.db, 'users', uid, 'opportunities', 'tracked'), valid);
-      }
+    if (mode === 'firebase') {
+      await writeExtendedCloudSlice(uid, 'opportunities', 'tracked', valid);
     }
     writeLocalSlice(uid, 'opportunities', valid);
   });
@@ -495,12 +542,8 @@ export async function saveIdentityState(
 ): Promise<void> {
   const valid = stripUndefinedDeep(IdentityStateSchema.parse(state));
   return enqueueSliceWrite(`${uid}:identity`, async () => {
-    if (mode === 'firebase' && USE_EXTENDED_FIRESTORE) {
-      const clients = await getFirebaseClients();
-      if (clients) {
-        const { doc, setDoc } = await import('firebase/firestore/lite');
-        await setDoc(doc(clients.db, 'users', uid, 'identity', 'latest'), valid);
-      }
+    if (mode === 'firebase') {
+      await writeExtendedCloudSlice(uid, 'identity', 'latest', valid);
     }
     writeLocalSlice(uid, 'identity', valid);
   });
@@ -513,12 +556,8 @@ export async function saveJobsState(
 ): Promise<void> {
   const valid = stripUndefinedDeep(JobsStateSchema.parse(state));
   return enqueueSliceWrite(`${uid}:jobs`, async () => {
-    if (mode === 'firebase' && USE_EXTENDED_FIRESTORE) {
-      const clients = await getFirebaseClients();
-      if (clients) {
-        const { doc, setDoc } = await import('firebase/firestore/lite');
-        await setDoc(doc(clients.db, 'users', uid, 'applications', 'tracked'), valid);
-      }
+    if (mode === 'firebase') {
+      await writeExtendedCloudSlice(uid, 'applications', 'tracked', valid);
     }
     writeLocalSlice(uid, 'jobs', valid);
   });
