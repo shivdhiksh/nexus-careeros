@@ -1,115 +1,189 @@
 # NEXUS AI — Autonomous Career Intelligence OS
 
-An adaptive, full-stack Career Operating System built for **Indian engineering students** participating in the **PromptWars x InTheLoop** hackathon (Google for Developers & Hack2skill).
+An adaptive, full-stack Career Operating System engineered for **engineering students** under the **PromptWars x InTheLoop** hackathon (Google for Developers & Hack2skill).
 
-NEXUS AI unifies **all eight official CareerOS building blocks** inside a single obsidian-graphite-crimson workspace powered by **Google Gemini** (`gemini-3.5-flash-lite`), **Google Search Grounding**, **Firebase Anonymous Authentication**, **Cloud Firestore** (strict `firestore.rules`), optional **NVIDIA Nemotron 3** verification/fallback, and a centerpiece **Career Digital Twin** simulator.
-
-Live Demo: `https://nexus-careeros.onrender.com`
+- **Chosen Vertical:** AI-Powered Career OS
+- **Target Persona:** Undergraduate engineering students (`CSE`, `IT`, `AI_DS`, `ECE`, `EEE`, `MECH`, `CIVIL`, `OTHER`, Years 1–4) preparing for technical internships, core/software placements, hackathons, and open-source programs while managing semester exams and tight weekly study budgets.
+- **Live Deployment URL:** `https://nexus-careeros.onrender.com`
+- **Public Repository:** `https://github.com/shivdhiksh/nexus-careeros` (single `main` branch, ~286 KB)
 
 ---
 
-## Architecture Overview
+## 1. Problem Statement
+
+Engineering students face fragmented, brittle career preparation workflows:
+1. **Static checklists break when life changes:** Semester exams, changing target roles, or reduced weekly study hours invalidate static study plans—and regenerating generic LLM plans wipes out already-completed progress.
+2. **Disconnected silos:** Skill diagnostics, DSA/domain practice, portfolio projects, opportunity discovery, resume tuning, and internship tracking sit in unrelated tools with no shared context.
+3. **Unreliable & unsafe AI tooling:** Generic chat assistants hallucinate non-existent job postings, deadlines, and proprietary ATS guarantees, leak raw resume PII (emails, phone numbers, government IDs), or expose API keys and single-provider rate-limit failures.
+
+**NEXUS AI** solves this with a unified, privacy-preserving Career OS featuring a deterministic DAG roadmap validator, an interactive **Career Digital Twin** simulator that preserves completed milestones, hybrid **Google Gemini + NVIDIA Nemotron 3** resilience, Google Search Grounding for verifiable external links, and user-isolated **Cloud Firestore** persistence.
+
+---
+
+## 2. System Architecture & Data Flow
 
 ```mermaid
 flowchart TD
-    Student["Indian Engineering Student (Browser)"] -->|"WCAG 2.2 AA SPA (React 19 + Lazy Modules)"| SPA["Client Workspace (@nexus/client)"]
-    SPA -->|"Anonymous Auth (authStateReady)"| FAuth["Firebase Auth"]
-    SPA <-->|"User-Isolated Sync + Optimistic Merge"| Firestore[("Cloud Firestore + firestore.rules")]
-    SPA -->|"Authorization: Bearer <Firebase ID Token>"| API["Node.js + Express Server (PORT)"]
+    Student["Engineering Student (Desktop / Mobile Browser)"] -->|"WCAG 2.2 AA React 19 SPA (Lazy Code-Split Modules)"| SPA["Client Workspace (@nexus/client)"]
+    SPA -->|"Anonymous Auth (await auth.authStateReady)"| FAuth["Firebase Authentication"]
+    SPA <-->|"Serialized Slice Queues + runTransaction Merge"| Firestore[("Cloud Firestore + firestore.rules")]
+    SPA -->|"Authorization: Bearer <Firebase ID Token>"| API["Express API Server (@nexus/server)"]
 
-    subgraph Backend ["Stateless Server Container (Zero Client Secrets)"]
-        API --> Sec["Helmet CSP + CORS + UID/IP Rate Limiter + Firebase Admin Auth"]
-        Sec --> Zod["Shared Zod Validation + PII Scrubbing (@nexus/shared)"]
-        Zod --> Cache["User-Isolated Bounded LRU/TTL Cache (60 min TTL)"]
-        Zod --> Engine["Deterministic Readiness + DAG Validator + Diff Engine"]
-        Cache --> AI["Hybrid AI Provider (Atomic Quota + AbortController Deadlines)"]
+    subgraph Backend ["Stateless Server Container (Zero Client AI Secrets)"]
+        API --> Sec["Helmet CSP + Strict CORS + UID/IP Rate Limit + Admin Token Verify"]
+        Sec --> Zod["@nexus/shared Zod Schemas + sanitizePiiForAI"]
+        Zod --> Cache["Per-UID Bounded LRU Cache (60-min TTL)"]
+        Zod --> Engine["Readiness Engine + Topological DAG Validator + Diff Reconciler"]
+        Cache --> AI["HybridAIProvider (TempFileQuotaStore + AbortController Deadlines)"]
     end
 
     AI -->|"Primary Structured JSON & Google Search Grounding"| Gemini["Google Gemini (@google/genai)"]
-    AI -->|"Deep Verification & Quota/Error Fallback"| Nemotron["NVIDIA Nemotron 3 (NIM API)"]
-    API -->|"Public Repo Metadata (Sanitized)"| GitHub["GitHub REST API"]
+    AI -->|"Automatic Quota/Error Fallback & Verification"| Nemotron["NVIDIA Nemotron 3 (NIM API)"]
+    API -->|"Public Repository Inspection (Sanitized)"| GitHub["GitHub REST API"]
 ```
 
----
-
-## Primary Competitive Innovation: Career Digital Twin
-
-The **Career Digital Twin** lets students simulate major life and academic changes before committing them to their active roadmap:
-- **Scenario Presets & Custom Controls:** Academic Examinations (`-50%` study hours + exam buffer), Internship Prep Sprint, Career Switch Track, Newly Acquired Skill Toggles, Weekly Hours (`2–60h/wk`), Constraints, and Target Completion Dates.
-- **Measurable Before vs. After Deltas:** Displays side-by-side changes in estimated completion weeks, remaining learning hours, readiness planning score, and preserved completed nodes.
-- **Connected OS Workflow:** Links simulation outcomes directly into Practice Quizzes (**Learn & Upskill**), Gap-Closing **Projects**, and the **Personal AI Career Agent**.
+### End-to-End Request & Persistence Flow
+1. **Session & Hydration:** The browser renders `<main>` immediately without blocking boot, awaits `auth.authStateReady()`, signs in anonymously (`Firebase Anon Auth`), and reads all 9 user-scoped slices (`profile`, `roadmap`, `projects`, `agent`, `github`, `learn`, `opportunities`, `identity`, `applications`) using `Promise.allSettled`. If any cloud read fails, that slice is flagged read-protected (`assertSliceWritable`) so empty client state cannot overwrite cloud data.
+2. **Validated AI Execution:** Every `/api/*` mutation requires a verified Firebase ID token, validates payloads against `@nexus/shared` Zod schemas, scrubs PII (`sanitizePiiForAI`), checks a user-isolated in-memory cache, and invokes `HybridAIProvider`.
+3. **Concurrent Cloud Sync:** Roadmap commits run inside Firestore `runTransaction` using `mergeConcurrentRoadmaps` so completed milestones and checked daily mission steps survive concurrent tabs or recalculations without `undefined` serialization errors (`stripUndefinedDeep`).
 
 ---
 
-## All Eight CareerOS Building Blocks
+## 3. All Eight CareerOS Building Blocks
 
-| Block | Module Name | Implemented Capabilities |
+| Block | Module Name | Core Capabilities & Server Endpoints |
 |---|---|---|
-| **01** | **AI Career Discovery** | Student intake (`CSE`, `IT`, `AI_DS`, `ECE`, `EEE`, `MECH`, `CIVIL`, `OTHER`), 5-axis Interest & Aptitude Matrix, 3 personalized career recommendations with explainable fit estimates, strengths matched, alternative career pathways, and skill gaps (`POST /api/profile/analyze`). |
-| **02** | **Adaptive Career Roadmap** | 30-day & 90-day interactive SVG DAG dependency graph (`locked` -> `available` -> `in_progress` -> `completed`), topological week ordering, realistic hour budgets, recalculation preserving 100% of completed achievements, and before/after diffs (`POST /api/roadmap/generate`, `POST /api/roadmap/recalculate`). |
-| **03** | **Learn & Upskill** | Synced daily learning missions, AI diagnostic multiple-choice skill assessments (`POST /api/learn/practice`), quiz score & weak-skill history, and verified official learning links retrieved strictly via Google Search Grounding (`POST /api/learn/resources`). |
-| **04** | **Build & Showcase** | Tailored engineering project blueprints (`POST /api/projects/recommend`), trackable milestones, GitHub repository & README checklists, portfolio evidence URL/note attachment, and optional public GitHub portfolio inspection (`POST /api/github/analyze`). |
-| **05** | **Opportunity Radar** | Search-grounded discovery across Hackathons, Scholarships, Competitions, Developer Events, Workshops/Certifications, and Open-Source programs (`POST /api/opportunities/discover`) returning only genuine grounded citations with retrieval dates and deadline tracking. Never fabricates listings or deadlines. |
-| **06** | **Professional Identity Intelligence** | Privacy-conscious resume analyzer with client notice + server PII scrubbing (`sanitizePiiForAI`) returning **clearly labeled heuristic alignment estimates** (never proprietary ATS claims), LinkedIn headline/About guidance (`POST /api/identity/analyze-resume`), and AI mock interview question generation & answer coaching (`/api/identity/interview/*`). |
-| **07** | **Internship & Job Intelligence** | Job description skill extraction & eligibility assessment strictly from user-supplied postings (`POST /api/jobs/analyze`), preparation plans, and persistent multi-stage application pipeline tracker (`researching` -> `preparing` -> `applied` -> `interviewing` -> `offer`/`rejected`). Never fabricates jobs, salaries, or guarantees. |
-| **08** | **Personal AI Career Agent** | Unified advisor consuming live context across all 8 blocks (profile, roadmap, quizzes, projects/GitHub, saved opportunities, identity score, and job applications) with explicit user **Accept / Reject** confirmation prior to atomic roadmap patching (`POST /api/agent/advise`). |
+| **01** | **AI Career Discovery** | Captures branch, study year, skills (`beginner`/`intermediate`/`advanced`), interests, weekly hours (`2–60h/wk`), constraints, and a **5-axis Interest & Aptitude Matrix** (`systemsThinking`, `analyticalModeling`, `productDesign`, `infrastructureSecurity`, `preferredWorkStyle`). Generates 3 role recommendations with explainable fit scores, `strengthsMatched`, `alternativePathways`, and skill gaps (`POST /api/profile/analyze`). |
+| **02** | **Adaptive Career Roadmap** | Builds 30-day & 90-day interactive SVG dependency graphs (`locked` -> `available` -> `in_progress` -> `completed`) ordered topologically by week with daily mission checklists (`POST /api/roadmap/generate`, `POST /api/roadmap/recalculate`). |
+| **03** | **Learn & Upskill** | Delivers scenario-based diagnostic multiple-choice quizzes (`POST /api/learn/practice`), tracks quiz scores and recurring weak skills in `users/{uid}/learn/state`, and curates official documentation links via Google Search Grounding (`POST /api/learn/resources`). |
+| **04** | **Build & Showcase** | Recommends engineering portfolio blueprints (`foundation`/`intermediate`/`capstone`) with trackable milestones, GitHub repository structure checklists, portfolio evidence URL/notes (`POST /api/projects/recommend`), and public GitHub repo inspection (`POST /api/github/analyze`). |
+| **05** | **Opportunity Radar** | Searches hackathons, scholarships, competitions, developer events, workshops/certifications, and open-source programs via Google Search Grounding (`POST /api/opportunities/discover`), attaching only real grounded citation URLs + retrieval timestamps alongside manual deadline tracking (`users/{uid}/opportunities/tracked`). |
+| **06** | **Professional Identity Intelligence** | Scrubs email/phone/Aadhaar/PAN PII (`sanitizePiiForAI`), computes transparent **heuristic resume alignment** + bullet/LinkedIn headline checklists (`POST /api/identity/analyze-resume`), and generates + coaches mock interviews (`/api/identity/interview/questions`, `/api/identity/interview/evaluate`), persisted in `users/{uid}/identity/latest`. |
+| **07** | **Internship & Job Intelligence** | Extracts required, matched, and missing skills strictly from user-supplied job descriptions (`POST /api/jobs/analyze`) and tracks application stages (`researching` -> `preparing` -> `applied` -> `interviewing` -> `offer`/`rejected`) in `users/{uid}/applications/tracked`. Never fabricates listings, salaries, or placement guarantees. |
+| **08** | **Personal AI Career Agent** | Smart dynamic assistant consuming live cross-OS context across all 8 blocks (`AgentCrossOsContextSchema`) to generate prioritized weekly actions and structured roadmap patches (`add_node`, `adjust_hours`, `reprioritize`, `replace_node`) gated by explicit student **Accept / Reject** approval (`POST /api/agent/advise`). |
 
 ---
 
-## Security, Privacy & Production Resilience Controls
+## 4. Smart Dynamic Assistant & Context-Aware Decision Logic
 
-- **Zero Exposed Secrets & Error Redaction:** Credentials remain server-side only; `errorHandler.ts` strips API keys/tokens (`AIza...`, `nvapi-...`, `gh*_...`, `Bearer ...`) and attaches 8-char request correlation IDs.
-- **PII Minimization:** `sanitizePiiForAI` scrubs email addresses, phone numbers, and government ID patterns (Aadhaar/PAN) before resume or JD text is sent to model providers.
-- **Firestore Integrity & Concurrency Resilience:**
-  - `stripUndefinedDeep` strips `undefined` fields prior to Firestore serialization.
-  - `Promise.allSettled` read tracking prevents destructive cloud overwrites when a read fails or schema validation fails.
-  - Serialized per-slice write queues paired with Firestore `runTransaction` optimistic merging preserve completed milestones across concurrent updates.
-  - `firestore.rules` enforces `request.auth != null && request.auth.uid == userId`, schema key allowlists, payload caps, and final default-deny.
-- **Dependency Audit Status (`npm audit --omit=dev`):**
-  - Reports **4 High** advisories strictly inside one transitive client chain (`firebase@13.4.0 -> @firebase/firestore -> @grpc/grpc-js@1.9.16`, upstream gRPC server advisories `GHSA-m9gg-hp2v-232j` and `GHSA-f596-whhp-79r4`). The browser SPA uses `firebase/firestore/lite` HTTP transport (no gRPC server is instantiated), while server `firebase-admin` resolves `@grpc/grpc-js@1.14.7`. Documented transparently without forced breaking downgrades to `firebase@9.14.0`.
+### Smart Dynamic Assistant (Block 08 + Grounded Intelligence)
+- Aggregates real-time student telemetry across **Profile, Active Roadmap Nodes, Quiz Weak Skills, Project Milestones/GitHub, Saved Opportunities, Resume Alignment Score, Interview Feedbacks, and Tracked Applications**.
+- Proposes atomic roadmap patches with `rationale`, `proposedHours`, and `proposedWeek`; patches remain `"pending"` and never mutate the active roadmap unless the student clicks **Accept & Apply**.
+- Optional NVIDIA Nemotron verification mode (`useVerificationAgent`) lets students route deep strategic plans through Nemotron with cross-provider fallback.
 
----
-
-## Verification Results
-
-- **Lint (`npm run lint`):** Passed (`eslint .` strict TypeScript + `jsx-a11y`, 0 errors, 0 warnings).
-- **Typecheck (`npm run typecheck`):** Passed across `@nexus/shared`, `@nexus/server`, and `@nexus/client`.
-- **Unit & Integration Tests (`npm test` -> `vitest run`):** **9/9 files, 41/41 tests passed** (readiness math, topological graph normalization, concurrent merge & `undefined` sanitization, PII scrubbing, per-UID quota/cache/rate-limit enforcement, NVIDIA response-body timeout, concurrency-before-quota ordering, 0/1-node recalculation, malformed JSON 502 handling, provider fallback, all 8-block routes, and static `firestore.rules` assertions).
-- **End-to-End & Accessibility (`npm run test:e2e` -> Playwright + `@axe-core/playwright`):** **2/2 specs passed** against isolated `e2eTestServer.ts` (full 8-block student journey, WCAG 2.2 AA zero-violation scans, and `390x844` mobile overflow check).
-- **Lighthouse Audit (Production Build on `http://localhost:8080`):**
-  - **Accessibility:** `100`
-  - **SEO:** `100`
-  - **Best Practices:** `96`
-  - **Performance:** `80` (lazy-split React modules `15–36 kB` each; `TBT` dominated by Firebase Web SDK runtime initialization).
+### Context-Aware Decision-Making Logic (`shared/src/readiness.ts` & `shared/src/roadmapGraph.ts`)
+- **Transparent Readiness Planning Score (`0–100`, Labeled `PLANNING ESTIMATE · NOT A GUARANTEED OUTCOME`):**
+  - **Skill Coverage (45%):** Compares student skills against role requirements (`LEVEL_VALUE`: `beginner=1`, `intermediate=2`, `advanced=3`, token-normalized matching).
+  - **Milestone Progress (30%):** Completed roadmap hours plus fractional `in_progress` credit proportional to checked `dailyMissionSteps`.
+  - **Project Execution (15%):** Completed blueprint milestones + completed `project` category roadmap nodes.
+  - **Weekly Consistency & Capacity Proxy (10%):** Weighted blend of mission step completion ratio (`70%`) and weekly study budget (`min(1, hours/15)` `30%`) — strictly returns **`0`** whenever zero mission steps have been completed to prevent unearned inflation.
+- **Topological Next-Best-Step Recommendation:** Selects the active `in_progress` node or first `available` prerequisite-cleared node matching weekly capacity.
+- **DAG Cycle & Dependency Normalization (`normalizeAndValidateRoadmapGraph`):** Prunes dangling prerequisite references, breaks any AI-proposed cycles via topological ordering, unlocks root/prerequisite-met nodes automatically, and clamps `status` transitions.
 
 ---
 
-## Local Setup & Commands
+## 5. Career Digital Twin Algorithm & Innovation
 
+Instead of destructive roadmap regeneration, the **Career Digital Twin** (`CareerDigitalTwin.tsx` + `reconcileAdaptiveRoadmap` in `server/src/services/roadmapDiff.ts`) implements a deterministic, reversible simulation pipeline:
+
+1. **Scenario Parameterization:** Students select one-click life/academic presets—**Academic Exams** (`-50%` weekly hours + exam constraint), **Internship Prep Sprint**, **Career Switch Track**, **Skill Boost**—or adjust target role, skill proficiency upgrades, weekly study budget (`2–60h/wk`), constraints, and target dates.
+2. **Immutable Anchor Preservation:** `reconcileAdaptiveRoadmap` isolates every `completed` milestone (`status === 'completed'`, forcing `dailyMissionSteps` to `done: true`) as immutable prerequisite anchors in `completedIdSet`.
+3. **Constrained Recalculation & Hydration:** Only unfinished milestones are sent to `POST /api/roadmap/recalculate`. `hydrateRecalculatedNodes` safely merges partial/compact AI node patches against existing node metadata (`description`, `horizon`, `category`, `skillsTargeted`, `dailyMissionSteps`).
+4. **DAG Validation & Diff Computation:** Deduplicates proposed IDs against `completedIdSet`, runs `normalizeAndValidateRoadmapGraph`, and outputs a **Before vs. After Digital Twin Diff** (`preservedCompletedCount`, added/modified/removed milestone titles, remaining hours delta, estimated weeks delta, and readiness planning delta).
+5. **Uncommitted-Edit Guard:** Editing any simulation control invalidates stale previews and disables **Commit Revised Roadmap** until re-simulated.
+
+---
+
+## 6. Practical Real-World Usability
+
+- **Honest Anti-Hallucination Design:** No fabricated jobs, salaries, or hidden ATS percentages. Search-grounded links display retrieved URLs, timestamps, and explicit verification disclaimers.
+- **Responsive Accessible UI:** Code-split route chunks (`15–36 kB` each), non-blocking `<main id="main-content">` rendering, high-contrast obsidian-graphite-crimson palette, WCAG 2.2 AA verified via `@axe-core/playwright`, and verified zero horizontal overflow on `390x844` mobile viewports.
+- **Graceful Degradation:** Automatic `localStorage` persistence on local sessions or network interruptions, with explicit `Retry Cloud Sync` banner recovery.
+
+---
+
+## 7. Gemini, NVIDIA & Firebase Integrations
+
+| Service | Configuration & Purpose | Resilience Controls |
+|---|---|---|
+| **Google Gemini (`@google/genai`)** | `gemini-3.5-flash-lite` primary structured JSON generation + Google Search Grounding (`/api/learn/resources`, `/api/opportunities/discover`, `/api/intelligence/live-trends`). | Server-only `GEMINI_API_KEY`; `TempFileQuotaStore` (`nexus-gemini-quota.json`) enforces free-tier `5 RPM` / `20 RPD` bounds across restarts; concurrency slot cap (`MAX_CONCURRENT_AI = 6`); bounded `AbortController` timeouts. |
+| **NVIDIA Nemotron 3 (NIM API)** | `nvidia/nemotron-3.5-lightning-30b-a3b` fallback & optional verification path (`/chat/completions` with `enable_thinking: false`). | Automatic seamless fallback whenever Gemini reaches quota, times out, or errors; single `raceWithAbort` scope across `fetch` + response body read (512 KB payload cap); parses `content \|\| reasoning_content`. |
+| **Firebase Auth & Cloud Firestore** | Client Anonymous Auth (`await auth.authStateReady()`), `firebase/firestore/lite` HTTP persistence, and server `firebase-admin` JWT verification. | `firestore.rules` enforces `request.auth.uid == userId`, per-document key allowlists, payload caps (`<= 30`), and final default-deny; `VITE_ENABLE_EXTENDED_FIRESTORE=true` activates cloud sync for all extended modules (`learn`, `opportunities`, `identity`, `applications`). |
+
+---
+
+## 8. Setup & Clean-Checkout Execution Instructions
+
+### Prerequisites
+- Node.js `>= 20` and npm `>= 10`
+- A Firebase project (`Authentication -> Anonymous` enabled; `Firestore Database` created with [firestore.rules](firestore.rules) published)
+- Google AI Studio key (`GEMINI_API_KEY`) and/or NVIDIA NIM key (`NVIDIA_API_KEY`)
+
+### Clean Checkout & Local Run
 ```bash
-npm install
-cp .env.example .env    # Fill GEMINI_API_KEY, FIREBASE_PROJECT_ID, VITE_FIREBASE_*, optional NVIDIA_API_KEY
-npm run dev             # API (:8080) + Vite client (:5173)
+git clone https://github.com/shivdhiksh/nexus-careeros.git
+cd nexus-careeros
+npm ci --include=dev
+cp .env.example .env
 ```
 
-### Quality & Verification Scripts
+Configure `.env` with your credentials:
+- **Server:** `GEMINI_API_KEY`, `GEMINI_MODEL=gemini-3.5-flash-lite`, `GEMINI_RPM_LIMIT=5`, `GEMINI_RPD_LIMIT=20`, `NVIDIA_API_KEY`, `NVIDIA_MODEL=nvidia/nemotron-3.5-lightning-30b-a3b`, `FIREBASE_PROJECT_ID` (plus `FIREBASE_SERVICE_ACCOUNT_JSON` if using service-account credentials).
+- **Client (Vite build-time):** `VITE_FIREBASE_API_KEY`, `VITE_FIREBASE_AUTH_DOMAIN`, `VITE_FIREBASE_PROJECT_ID`, `VITE_ENABLE_EXTENDED_FIRESTORE=true`.
+
+Run locally or build production bundle:
 ```bash
-npm run lint
-npm run typecheck
-npm test
-npm run build
-npm run test:e2e
-npm run verify:live
-npm run audit:deps
+npm run dev       # Express API (:8080) + Vite SPA (:5173)
+npm run build     # Builds shared -> client -> server
+npm start         # Serves built API + SPA on PORT (default 8080)
 ```
 
----
+### Verification Commands
+```bash
+npm run lint          # Builds @nexus/shared declarations + ESLint strict TS & jsx-a11y
+npm run typecheck     # Typechecks shared, server, and client
+npm test              # Runs Vitest suite (9 files, 41 tests)
+npm run test:e2e      # Runs Playwright E2E + Axe WCAG 2.2 AA suite
+npm run verify:live   # Isolated verification of Gemini, Nemotron, and Firebase Admin
+npm run audit:deps    # Runs npm audit --omit=dev
+```
 
-## Deployment (Render Free & Google Cloud Run)
-
-- **Render Free Blueprint (`render.yaml`):**
+### Deployment
+- **Render Free ([render.yaml](render.yaml)):**
   - Build Command: `npm ci --include=dev && npm run build`
   - Start Command: `npm start`
-  - Health Check Path: `/api/health`
-  - Optional Extended Cloud Collections: Published `firestore.rules` in Firebase Console currently covers `profile`, `roadmap`, `projects`, `agent`, `github`. Publish the updated [firestore.rules](firestore.rules) in Firebase Console and set `VITE_ENABLE_EXTENDED_FIRESTORE=true` on rebuild if you also want `learn`, `opportunities`, `identity`, and `applications` synced in Cloud Firestore (otherwise they persist cleanly per user in browser `localStorage` without console permission errors).
-- **Google Cloud Run (`Dockerfile`):** Supports `VITE_FIREBASE_*` build args, Secret Manager runtime credentials, `PORT` binding (`8080`), and stateless scaling.
+  - Health Check: `/api/health`
+  - Publish [firestore.rules](firestore.rules) in Firebase Console and set `VITE_ENABLE_EXTENDED_FIRESTORE=true` in Render Environment before deploying.
+- **Google Cloud Run ([Dockerfile](Dockerfile)):** Multi-stage non-root container accepting `VITE_FIREBASE_*` build arguments and binding `$PORT`.
+
+---
+
+## 9. Assumptions & Limitations
+
+1. **Anonymous Auth Identity Scope:** Firebase Anonymous Auth stores session credentials in browser IndexedDB (`await auth.authStateReady()`), recovering state cleanly across page refreshes in the same browser profile—**it does not support automatic cross-device recovery** without adding federated login (Google/Email linking).
+2. **Planning & Heuristic Estimates:** Readiness scores, resume alignment scores, and JD match scores are deterministic/AI heuristics built for personal study planning, not proprietary ATS metrics or placement guarantees.
+3. **Unauthenticated GitHub Rate Limits:** Without `GITHUB_TOKEN`, shared cloud egress IPs may hit GitHub REST API's 60 req/hr unauthenticated limit (`403` handled cleanly as a `502` notice in `/api/github/analyze`).
+4. **Grounded Search Quota:** Search-grounded endpoints (`/api/opportunities/discover`, `/api/learn/resources`, `/api/intelligence/live-trends`) depend on active Gemini Search Grounding quota; manual opportunity bookmarking and tracking work independently in Firestore.
+
+---
+
+## 10. Security Controls & Remaining Dependency Advisories
+
+- **Server Hardening:** Helmet CSP (`'self'`, `apis.google.com`, `*.firebaseapp.com`, `firestore.googleapis.com`), explicit CORS allowlist, per-UID/IP rate limiting, bounded 256 KB JSON bodies, `errorHandler.ts` redacting bearer tokens/API keys (`AIza...`, `nvapi-...`, `gh*_...`), and `sanitizePiiForAI` scrubbing emails, phone numbers, Aadhaar, and PAN numbers before AI calls.
+- **Firestore Rules Enforcement:** Strict `isOwner(userId)` ownership checks, field allowlists and payload caps across all 9 user document paths, and final `allow read, write: if false;` catch-all deny.
+- **Dependency Audit (`npm audit --omit=dev`):** Reports **4 High** transitive advisories strictly inside one browser client dependency chain (`firebase@13.4.0 -> @firebase/firestore -> @grpc/grpc-js@1.9.16`: upstream gRPC server advisories `GHSA-m9gg-hp2v-232j` and `GHSA-f596-whhp-79r4`). Not reachable in NEXUS AI's runtime because the SPA exclusively uses `firebase/firestore/lite` over HTTP REST and starts zero gRPC servers, while server-side `firebase-admin@14.5.1` already resolves patched `@grpc/grpc-js@1.14.7`. Avoided breaking downgrade to `firebase@9.14.0`.
+
+---
+
+## 11. Observed Verification Results
+
+- **Lint (`npm run lint`):** Passed (`0` errors, `0` warnings).
+- **Typecheck (`npm run typecheck`):** Passed (`@nexus/shared`, `@nexus/server`, `@nexus/client`).
+- **Vitest (`npm test`):** **9/9 files, 41/41 tests passed** (readiness math, DAG validation, concurrent merge & `undefined` sanitization, PII scrubbing, quota/cache/rate-limit/CORS isolation, fallback timeout bounds, all 8-block routes, and static `firestore.rules` checks).
+- **Playwright + Axe (`npm run test:e2e`):** **2/2 specs passed** against isolated `e2eTestServer.ts` (full 8-block journey, WCAG 2.2 AA zero-violation scans, `390x844` mobile overflow check).
+- **Lighthouse (`http://localhost:8080` production build):** Accessibility **100**, SEO **100**, Best Practices **96**, Performance **80**.
+- **Live Production Verification (`https://nexus-careeros.onrender.com`):**
+  - Extended bundle verification (`VITE_ENABLE_EXTENDED_FIRESTORE=true` confirmed active in `/assets/index-Bg6AjfAl.js`).
+  - Live Cloud Firestore verification across two independent anonymous users (`UID A` vs. `UID B`): owner write + readback passed and cross-user `getDoc`/`setDoc` returned `permission-denied` across `profile/current` (`aptitudeProfile`), `learn/state`, `opportunities/tracked`, `identity/latest`, and `applications/tracked`.
+  - Live browser `localStorage.clear()` + `page.reload()` recovery verified milestone completion + Opportunity Radar item recovered purely from Cloud Firestore with **0 console errors, 0 sync warnings, 0 page errors, and 0 failed HTTP requests**.
+  - Live API endpoint verification returned **`HTTP 200`** across `/api/health`, `/api/profile/analyze`, `/api/roadmap/generate`, `/api/roadmap/recalculate` (Digital Twin), `/api/learn/practice`, `/api/projects/recommend`, `/api/identity/analyze-resume`, `/api/jobs/analyze`, and `/api/agent/advise` via `nvidia-nemotron` fallback (`gemini-3.5-flash-lite` + `nvidia/nemotron-3.5-lightning-30b-a3b` + `firebase-admin` also verified directly via `npm run verify:live`). Note: `/api/github/analyze` returned a handled `502` (`GitHub API returned status 403/403`) on unauthenticated shared Render egress.
