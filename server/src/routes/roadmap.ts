@@ -18,8 +18,26 @@ import type { AIProvider } from '../services/aiProvider.js';
 import type { UserScopedCache } from '../services/cache.js';
 import { reconcileAdaptiveRoadmap } from '../services/roadmapDiff.js';
 
+const clampedString = (minLen: number, maxOut: number) =>
+  z
+    .string()
+    .trim()
+    .min(minLen)
+    .max(4000)
+    .transform((s) => (s.length > maxOut ? `${s.slice(0, maxOut - 3).trimEnd()}...` : s));
+
 const AIRoadmapNodeSchema = RoadmapNodeSchema.extend({
-  dailyMissionSteps: z.array(DailyMissionStepSchema).max(8).default([]),
+  title: clampedString(2, 140),
+  description: clampedString(4, 500),
+  skillsTargeted: z.array(clampedString(1, 60)).min(1).max(8),
+  dailyMissionSteps: z
+    .array(
+      DailyMissionStepSchema.extend({
+        label: clampedString(2, 200),
+      }),
+    )
+    .max(8)
+    .default([]),
 });
 
 function ensureMissionSteps(nodes: Array<z.infer<typeof AIRoadmapNodeSchema>>): RoadmapNode[] {
@@ -34,13 +52,13 @@ function ensureMissionSteps(nodes: Array<z.infer<typeof AIRoadmapNodeSchema>>): 
 
 const AIRoadmapGenerationSchema = z.object({
   nodes: z.array(AIRoadmapNodeSchema).min(5).max(20),
-  rationale: z.string().min(10).max(500),
+  rationale: clampedString(10, 780),
 });
 
 const AIRecalculationSchema = z.object({
   unfinishedNodes: z.array(AIRoadmapNodeSchema).min(0).max(20),
-  explanation: z.string().min(10).max(700),
-  verificationNotes: z.string().max(600).optional(),
+  explanation: clampedString(10, 780),
+  verificationNotes: clampedString(1, 595).optional(),
 });
 
 export function createRoadmapRouter(params: {
