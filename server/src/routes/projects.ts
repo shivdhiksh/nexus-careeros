@@ -53,10 +53,10 @@ export function createProjectsRouter(params: {
           uid,
           operation: 'projects-recommend',
           systemPrompt:
-            'You are NEXUS AI Project Intelligence Architect. Recommend 3 practical, non-trivial engineering portfolio projects tailored to an Indian engineering student’s target career and missing skills. Avoid generic toy clones. Return strict JSON {"projects": ProjectBlueprint[]} with milestones (each completed: false) and concrete githubGuidance (repoStructure, readmeChecklist, deploymentTarget).',
-          userPrompt: `Recommend 3 portfolio projects for:\n<student_data>${JSON.stringify(compact)}</student_data>`,
+            'You are NEXUS AI Project Intelligence Architect. Recommend 2 to 3 concise, practical engineering portfolio projects tailored to an Indian engineering student target career and missing skills (avoid generic toy clones). Return strict JSON: {"projects": [{"id": kebab-case string, "title": string, "problemStatement": string (<=450 chars), "targetSkillsAddressed": [strings], "techStack": [strings], "difficulty": "foundation"|"intermediate"|"capstone", "estimatedWeeks": integer 1..16, "milestones": [{"id": string, "title": string, "deliverable": string, "completed": false}] (3 concise items), "githubGuidance": {"repoStructure": [2-5 folder/file strings], "readmeChecklist": [2-5 items], "deploymentTarget": string}}]}.',
+          userPrompt: `Recommend 2-3 concise portfolio projects for:\n<student_data>${JSON.stringify(compact)}</student_data>`,
           schema: AIProjectsResponseSchema,
-          maxOutputTokens: 2600,
+          maxOutputTokens: 2000,
         });
 
         const payload = {

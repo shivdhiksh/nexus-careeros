@@ -23,8 +23,15 @@ const AIAgentResponseSchema = z.object({
     )
     .min(2)
     .max(5),
-  proposedChanges: z.array(ProposedRoadmapChangeSchema).max(4),
-  verificationSummary: z.string().max(800).optional(),
+  proposedChanges: z
+    .array(
+      ProposedRoadmapChangeSchema.extend({
+        id: z.string().max(80).optional().default(''),
+      }),
+    )
+    .max(4)
+    .default([]),
+  verificationSummary: z.string().max(800).nullable().optional().transform((v) => v ?? undefined),
 });
 
 export function createAgentRouter(params: {
@@ -66,7 +73,7 @@ export function createAgentRouter(params: {
           operation: 'agent-advise',
           preferNemotron: body.useVerificationAgent,
           systemPrompt:
-            'You are NEXUS Personal AI Career Agent. Provide concrete weekly guidance grounded in the student’s active roadmap nodes and constraints. Propose optional roadmap patches in proposedChanges (action: "add_node"|"adjust_hours"|"reprioritize"|"replace_node", status: "pending") that the student can accept or reject. Never invent fake jobs or guaranteed placements. Return strict JSON matching the schema.',
+            'You are NEXUS Personal AI Career Agent. Provide weekly guidance grounded in active roadmap nodes and constraints. Never invent fake jobs or guaranteed placements. Return ONLY strict JSON: {"weeklyFocusSummary": string (<=600 chars), "topActions": [{"title": string, "whyNow": string (<=250 chars), "estimatedMinutes": integer 15..360}] (2-4 items), "proposedChanges": [{"id": string, "action": "add_node"|"adjust_hours"|"reprioritize"|"replace_node", "targetNodeId"?: string, "rationale": string (<=350 chars), "proposedHours"?: number, "proposedWeek"?: integer, "status": "pending"}] (0-3 items), "verificationSummary"?: string}.',
           userPrompt: `Advise this student based on their live state:\n<student_state>${JSON.stringify(compactState)}</student_state>`,
           schema: AIAgentResponseSchema,
           maxOutputTokens: 2200,

@@ -62,7 +62,7 @@ export function createJobsRouter(params: {
           uid,
           operation: 'jobs-analyze',
           systemPrompt:
-            'You are NEXUS AI Internship & Job Analyst. Analyze ONLY the user-provided job description against the student profile. Never fabricate salaries, hidden hiring quotas, or employment guarantees. Extract required skills, matched skills, missing skills, eligibility notes, and a concrete preparation + interview focus plan. Return strict JSON.',
+            'You are NEXUS AI Internship & Job Analyst. Analyze ONLY the user-provided job description against the student profile. Never fabricate salaries, hiring quotas, or guarantees. Return ONLY strict JSON: {"heuristicMatchScore": number 0..100, "extractedRequiredSkills": [1-12 strings], "matchedSkills": [strings], "missingSkills": [strings], "eligibilityAssessment": string (<=450 chars), "preparationPlan": [2-5 concise strings], "interviewPrepFocus": [2-5 concise strings]}.',
           userPrompt: `Role: "${safeRole}" at "${safeCompany}"\nStudent Branch/Year: ${body.profile.branch} Year ${String(body.profile.yearOfStudy)}\nStudent Skills: ${JSON.stringify(body.profile.currentSkills)}\n<job_description>${safeJD}</job_description>`,
           schema: AIJobOutputSchema,
           maxOutputTokens: 1800,
