@@ -301,6 +301,7 @@ export type GitHubPortfolioAnalysis = z.infer<typeof GitHubPortfolioAnalysisSche
 export const GenerateRoadmapRequestSchema = z.object({
   profile: StudentProfileInputSchema,
   horizonDays: z.union([z.literal(30), z.literal(90)]).default(90),
+  forceRefresh: z.boolean().optional(),
 });
 export type GenerateRoadmapRequest = z.infer<typeof GenerateRoadmapRequestSchema>;
 

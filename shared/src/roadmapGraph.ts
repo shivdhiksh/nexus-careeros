@@ -4,26 +4,52 @@ export interface GraphValidationResult {
   nodes: RoadmapNode[];
   removedCycles: string[];
   prunedDanglingDependencies: string[];
+  duplicateIdsRemoved: string[];
   totalEstimatedHours: number;
   estimatedCompletionWeeks: number;
 }
 
+const STATUS_PRIORITY: Record<RoadmapNode['status'], number> = {
+  completed: 3,
+  in_progress: 2,
+  available: 1,
+  locked: 0,
+};
+
 /**
  * Validates roadmap DAG integrity:
- * 1. Prunes references to non-existent node IDs or self-dependencies.
- * 2. Detects and breaks dependency cycles using DFS colors so the tree stays acyclic.
- * 3. Recomputes `locked` vs `available` statuses while strictly preserving `completed` and `in_progress`.
+ * 1. Deduplicates nodes sharing the same ID (keeping highest progress state).
+ * 2. Prunes references to non-existent node IDs or self-dependencies.
+ * 3. Detects and breaks dependency cycles using DFS colors so the tree stays acyclic.
+ * 4. Recomputes `locked` vs `available` statuses while strictly preserving `completed` and `in_progress`.
+ * 5. Orders nodes topologically (prerequisites before dependents, tie-broken by weekNumber and id).
  */
 export function normalizeAndValidateRoadmapGraph(
   inputNodes: RoadmapNode[],
   weeklyHoursAvailable: number,
 ): GraphValidationResult {
-  const idSet = new Set(inputNodes.map((n) => n.id));
+  const dedupedMap = new Map<string, RoadmapNode>();
+  const duplicateIdsRemoved: string[] = [];
+
+  for (const node of inputNodes) {
+    const existing = dedupedMap.get(node.id);
+    if (!existing) {
+      dedupedMap.set(node.id, node);
+    } else {
+      duplicateIdsRemoved.push(node.id);
+      if (STATUS_PRIORITY[node.status] > STATUS_PRIORITY[existing.status]) {
+        dedupedMap.set(node.id, node);
+      }
+    }
+  }
+
+  const uniqueNodes = [...dedupedMap.values()];
+  const idSet = new Set(uniqueNodes.map((n) => n.id));
   const prunedDanglingDependencies: string[] = [];
   const removedCycles: string[] = [];
 
   // Deep clone and prune dangling/self dependencies
-  const nodes: RoadmapNode[] = inputNodes.map((node) => {
+  const nodes: RoadmapNode[] = uniqueNodes.map((node) => {
     const validDeps: string[] = [];
     for (const dep of node.dependencies) {
       if (dep === node.id || !idSet.has(dep)) {
@@ -90,20 +116,49 @@ export function normalizeAndValidateRoadmapGraph(
     }
   }
 
-  // Sort deterministically by weekNumber, then dependencies-first
-  nodes.sort((a, b) => a.weekNumber - b.weekNumber || a.id.localeCompare(b.id));
+  // Kahn's topological sort (prerequisites always precede dependents; tie-break by weekNumber, id)
+  const inDegree = new Map<string, number>();
+  const dependents = new Map<string, string[]>();
+  for (const node of nodes) {
+    inDegree.set(node.id, node.dependencies.length);
+    for (const dep of node.dependencies) {
+      const list = dependents.get(dep) ?? [];
+      list.push(node.id);
+      dependents.set(dep, list);
+    }
+  }
 
-  const remainingHours = nodes
+  const ready: RoadmapNode[] = nodes.filter((n) => (inDegree.get(n.id) ?? 0) === 0);
+  const sortedNodes: RoadmapNode[] = [];
+  while (ready.length > 0) {
+    ready.sort((a, b) => a.weekNumber - b.weekNumber || a.id.localeCompare(b.id));
+    const current = ready.shift();
+    if (!current) break;
+    sortedNodes.push(current);
+    for (const childId of dependents.get(current.id) ?? []) {
+      const nextDeg = (inDegree.get(childId) ?? 1) - 1;
+      inDegree.set(childId, nextDeg);
+      if (nextDeg === 0) {
+        const child = byId.get(childId);
+        if (child) ready.push(child);
+      }
+    }
+  }
+
+  const finalNodes = sortedNodes.length === nodes.length ? sortedNodes : nodes;
+  const remainingHours = finalNodes
     .filter((n) => n.status !== 'completed')
     .reduce((sum, n) => sum + n.estimatedHours, 0);
-  const totalEstimatedHours = nodes.reduce((sum, n) => sum + n.estimatedHours, 0);
+  const totalEstimatedHours = finalNodes.reduce((sum, n) => sum + n.estimatedHours, 0);
   const safeWeeklyHours = Math.max(2, weeklyHoursAvailable);
-  const estimatedCompletionWeeks = Math.max(1, Math.ceil(remainingHours / safeWeeklyHours));
+  const estimatedCompletionWeeks =
+    remainingHours === 0 ? 0 : Math.ceil(remainingHours / safeWeeklyHours);
 
   return {
-    nodes,
+    nodes: finalNodes,
     removedCycles,
     prunedDanglingDependencies,
+    duplicateIdsRemoved,
     totalEstimatedHours,
     estimatedCompletionWeeks,
   };

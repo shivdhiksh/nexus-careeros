@@ -38,13 +38,20 @@ export function createRoadmapRouter(params: {
     validateBody(GenerateRoadmapRequestSchema),
     async (req, res, next) => {
       try {
-        const { profile, horizonDays } = req.body as GenerateRoadmapRequest;
+        const { profile, horizonDays, forceRefresh } = req.body as GenerateRoadmapRequest;
         const uid = getAuthenticatedUid(req);
         const cacheKey = params.cache.buildKey(uid, 'roadmap-generate', { profile, horizonDays });
-        const cached = params.cache.get(cacheKey);
-        if (cached) {
-          res.json(cached);
-          return;
+        if (!forceRefresh) {
+          const cached = params.cache.get(cacheKey) as
+            | { roadmap: AdaptiveRoadmap; graphStats: unknown; metrics: Record<string, unknown> }
+            | undefined;
+          if (cached) {
+            res.json({
+              ...cached,
+              metrics: { ...cached.metrics, cacheHit: true, latencyMs: 1 },
+            });
+            return;
+          }
         }
 
         const compactProfile = {

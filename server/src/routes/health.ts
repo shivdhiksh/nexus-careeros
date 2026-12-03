@@ -22,6 +22,7 @@ export function createHealthRouter(params: {
         geminiModel: params.env.GEMINI_MODEL,
         nemotronConfigured: params.aiProvider.isNemotronConfigured(),
         nemotronModel: params.env.NVIDIA_MODEL,
+        lastVerified: params.aiProvider.getLastVerifiedInfo?.() ?? null,
         firebaseAdminConfigured: Boolean(params.verifyToken),
         githubTokenConfigured: Boolean(params.env.GITHUB_TOKEN),
       },

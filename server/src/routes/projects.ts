@@ -29,9 +29,14 @@ export function createProjectsRouter(params: {
         const body = req.body as RecommendProjectsRequest;
         const uid = getAuthenticatedUid(req);
         const cacheKey = params.cache.buildKey(uid, 'projects-recommend', body);
-        const cached = params.cache.get(cacheKey);
+        const cached = params.cache.get(cacheKey) as
+          | { projects: unknown; metrics: Record<string, unknown> }
+          | undefined;
         if (cached) {
-          res.json(cached);
+          res.json({
+            ...cached,
+            metrics: { ...cached.metrics, cacheHit: true, latencyMs: 1 },
+          });
           return;
         }
 

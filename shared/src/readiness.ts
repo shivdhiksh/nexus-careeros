@@ -115,9 +115,14 @@ function matchSkillScore(studentSkills: StudentSkill[], requiredName: string): n
       continue;
     }
     const studentTokenSet = new Set(tokenizeSkill(normStudent));
-    const overlap = reqTokens.some((tok) => studentTokenSet.has(tok));
-    if (overlap) {
+    if (reqTokens.length === 0) continue;
+    const matchedCount = reqTokens.filter((tok) => studentTokenSet.has(tok)).length;
+    if (matchedCount === reqTokens.length) {
       best = Math.max(best, LEVEL_VALUE[s.level]);
+    } else if (matchedCount > 0) {
+      // Partial token overlap awards proportional partial credit so missing sub-skills stay visible
+      const partial = Number(((LEVEL_VALUE[s.level] * matchedCount) / reqTokens.length).toFixed(2));
+      best = Math.max(best, Math.min(LEVEL_VALUE[s.level], partial));
     }
   }
   return best;
@@ -237,7 +242,7 @@ export function calculateReadiness(params: {
     overallScore,
     isPlanningEstimate: true,
     disclaimer:
-      'Planning estimate derived transparently from skill coverage (45%), milestone progress (30%), project execution (15%), and weekly consistency (10%). Not a guaranteed hiring or career outcome.',
+      'Planning estimate derived transparently from skill coverage (45%), milestone progress (30%), project execution (15%), and mission execution/capacity proxy (10%). Not a guaranteed hiring or career outcome.',
     components: {
       skillCoverage: {
         score: skillCoverageScore,
@@ -264,7 +269,7 @@ export function calculateReadiness(params: {
         score: consistencyScore,
         weight: 0.1,
         weightedContribution: weightedConsistency,
-        detail: `${String(completedMissionSteps)}/${String(totalMissionSteps)} daily missions checked at ${String(profile.weeklyHoursAvailable)}h/wk`,
+        detail: `${String(completedMissionSteps)}/${String(totalMissionSteps)} mission steps checked · ${String(profile.weeklyHoursAvailable)}h/wk budget proxy`,
       },
     },
     skillGaps,

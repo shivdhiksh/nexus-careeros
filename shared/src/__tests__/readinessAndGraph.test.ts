@@ -88,6 +88,22 @@ describe('calculateReadiness', () => {
     expect(result.components.weeklyConsistency.score).toBe(0);
     expect(result.components.skillCoverage.score).toBeGreaterThan(0);
   });
+
+  it('awards partial credit for partial skill overlap (M-01)', () => {
+    const result = calculateReadiness({
+      profile: {
+        targetCareer: 'Backend Engineer',
+        weeklyHoursAvailable: 12,
+        currentSkills: [{ name: 'SQL', level: 'intermediate' }],
+        requiredSkillsForTarget: [{ name: 'SQL & Database Design', level: 'intermediate' }],
+      },
+      roadmap: null,
+      projects: [],
+    });
+
+    expect(result.skillGaps).toHaveLength(1);
+    expect(result.skillGaps[0]?.currentLevel).toBeLessThan(2);
+  });
 });
 
 describe('normalizeAndValidateRoadmapGraph', () => {
@@ -109,6 +125,25 @@ describe('normalizeAndValidateRoadmapGraph', () => {
     expect(nodeA?.status).toBe('completed');
     expect(nodeB?.status).toBe('available');
     expect(nodeC?.status).toBe('locked');
+  });
+
+  it('deduplicates IDs, enforces topological order inside the same week, and returns 0 weeks when all complete (M-03/M-04)', () => {
+    const nodes: RoadmapNode[] = [
+      makeNode({ id: 'a', weekNumber: 1, dependencies: ['z'], status: 'available' }),
+      makeNode({ id: 'z', weekNumber: 1, dependencies: [], status: 'available' }),
+      makeNode({ id: 'z', weekNumber: 1, dependencies: [], status: 'completed' }),
+    ];
+
+    const res = normalizeAndValidateRoadmapGraph(nodes, 10);
+    expect(res.duplicateIdsRemoved).toEqual(['z']);
+    expect(res.nodes.map((n) => n.id)).toEqual(['z', 'a']);
+    expect(res.nodes[0]?.status).toBe('completed');
+
+    const allDone = normalizeAndValidateRoadmapGraph(
+      [makeNode({ id: 'only', status: 'completed' })],
+      10,
+    );
+    expect(allDone.estimatedCompletionWeeks).toBe(0);
   });
 });
 

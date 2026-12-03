@@ -3,6 +3,7 @@ node_modules
 **/dist
 **/dist-e2e
 .git
+.audit
 .env
 .env.*
 !.env.example

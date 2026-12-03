@@ -50,7 +50,7 @@ flowchart TD
    - `firebase-admin` ID token verification on all `/api/*` AI/GitHub routes.
    - `firestore.rules` enforcing `request.auth != null && request.auth.uid == userId` with field/list size limits and default-deny on all other paths.
    - Control-character and prompt-injection filtering (`sanitizeUntrustedText`) on student and external GitHub inputs.
-3. **Efficiency:** Compact JSON prompts instead of verbose chat replay, user-isolated SHA-256 LRU/TTL response cache (`250` entries, `15 min` TTL), optional Nemotron invocation only on explicit verification requests, and `React.lazy` + `Suspense` route/module code splitting.
+3. **Efficiency:** Compact JSON prompts instead of verbose chat replay, user-isolated SHA-256 LRU/TTL response cache (`250` entries, `60 min` TTL), optional Nemotron invocation only on explicit verification requests (with automatic Gemini-quota fallback), and `React.lazy` + `Suspense` route/module code splitting.
 4. **Testing:**
    - Vitest unit & integration tests (6 files, 25 tests) for deterministic readiness math, DAG cycle/dangling-dependency repair, completed-work preservation, prompt-injection sanitization, malformed AI JSON rejection, timeouts, 401/400/403/502/503 API error handling, 429 rate limiting, UID-isolated caching, Nemotron-to-Gemini fallback, and static `firestore.rules` assertions.
    - Playwright E2E + `@axe-core/playwright` automated WCAG 2.2 AA checks across the complete student journey (running against an isolated E2E test server `server/src/e2eTestServer.ts` and `client/dist-e2e`).

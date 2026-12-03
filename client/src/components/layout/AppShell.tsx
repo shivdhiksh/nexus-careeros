@@ -103,7 +103,7 @@ export function AppShell({
                   }`}
                   aria-hidden="true"
                 />
-                {health.integrations.geminiConfigured ? 'Gemini Ready' : 'Gemini Key Missing'}
+                {health.integrations.geminiConfigured ? 'Gemini Configured' : 'Gemini Key Missing'}
               </span>
             )}
 

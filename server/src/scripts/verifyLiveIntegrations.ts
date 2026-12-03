@@ -6,19 +6,24 @@ import { HybridAIProvider } from '../services/aiProvider.js';
 
 /**
  * Non-destructive live integration check script.
- * Tests Firebase Admin, Google Gemini (including model discovery), and
- * NVIDIA Nemotron 3 (including model discovery) without exposing secrets.
+ * Verifies each provider independently without silent fallback masking failures.
  *
  * Usage: npm run verify:live
  */
 async function main() {
   const env = loadEnv();
-  const provider = new HybridAIProvider(env);
   let hasFailure = false;
 
   console.log('--- NEXUS AI Live Integration Diagnostic ---');
-  console.log('Firebase Admin configured:', isFirebaseAdminConfigured(env), `(project=${env.FIREBASE_PROJECT_ID || 'unset'})`);
-  if (isFirebaseAdminConfigured(env)) {
+  console.log(
+    'Firebase Admin configured:',
+    isFirebaseAdminConfigured(env),
+    `(project=${env.FIREBASE_PROJECT_ID || 'unset'})`,
+  );
+  if (!isFirebaseAdminConfigured(env)) {
+    hasFailure = true;
+    console.error('Firebase Admin is NOT configured.');
+  } else {
     try {
       const verifier = createFirebaseTokenVerifier(env);
       console.log('Firebase Admin token verifier initialized:', Boolean(verifier));
@@ -28,8 +33,13 @@ async function main() {
     }
   }
 
-  console.log('Gemini configured:', provider.isGeminiConfigured(), `(model=${env.GEMINI_MODEL})`);
-  if (provider.isGeminiConfigured()) {
+  // Isolate Gemini check (no NVIDIA fallback allowed here)
+  const geminiOnly = new HybridAIProvider({ ...env, NVIDIA_API_KEY: '' }, 20_000, null);
+  console.log('Gemini configured:', geminiOnly.isGeminiConfigured(), `(model=${env.GEMINI_MODEL})`);
+  if (!geminiOnly.isGeminiConfigured()) {
+    hasFailure = true;
+    console.error('Gemini check failed: GEMINI_API_KEY is missing.');
+  } else {
     try {
       const ai = new GoogleGenAI({ apiKey: env.GEMINI_API_KEY });
       const pager = await ai.models.list({ config: { pageSize: 10 } });
@@ -44,7 +54,7 @@ async function main() {
     }
 
     try {
-      const res = await provider.generateStructured({
+      const res = await geminiOnly.generateStructured({
         uid: 'live-diagnostic',
         operation: 'live-check',
         systemPrompt: 'Respond with JSON {"status":"ok","engine":"gemini"}.',
@@ -52,6 +62,9 @@ async function main() {
         schema: z.object({ status: z.string(), engine: z.string() }),
         maxOutputTokens: 120,
       });
+      if (res.metrics.provider !== 'gemini' || res.metrics.fallbackUsed) {
+        throw new Error(`Expected gemini without fallback, got ${res.metrics.provider}`);
+      }
       console.log('Gemini live response verified:', res.data, 'metrics:', res.metrics);
     } catch (err) {
       hasFailure = true;
@@ -59,38 +72,29 @@ async function main() {
     }
   }
 
+  // Isolate NVIDIA check (no Gemini fallback allowed here)
+  const nvidiaOnly = new HybridAIProvider({ ...env, GEMINI_API_KEY: '' }, 20_000, null);
   console.log(
     'NVIDIA Nemotron configured:',
-    provider.isNemotronConfigured(),
+    nvidiaOnly.isNemotronConfigured(),
     `(model=${env.NVIDIA_MODEL})`,
   );
-  if (provider.isNemotronConfigured()) {
+  if (!nvidiaOnly.isNemotronConfigured()) {
+    console.log('NVIDIA Nemotron skipped (optional NVIDIA_API_KEY not set).');
+  } else {
     try {
-      const modelsRes = await fetch(`${env.NVIDIA_BASE_URL.replace(/\/$/, '')}/models`, {
-        headers: { Authorization: `Bearer ${env.NVIDIA_API_KEY}` },
-      });
-      if (modelsRes.ok) {
-        const modelsJson = (await modelsRes.json()) as { data?: Array<{ id: string }> };
-        const nemotronModels = (modelsJson.data ?? [])
-          .map((m) => m.id)
-          .filter((id) => id.toLowerCase().includes('nemotron'))
-          .slice(0, 8);
-        console.log('Available NVIDIA Nemotron models detected:', nemotronModels);
-      }
-    } catch (err) {
-      console.warn('NVIDIA model listing warning:', err instanceof Error ? err.message : err);
-    }
-
-    try {
-      const res = await provider.generateStructured({
+      const res = await nvidiaOnly.generateStructured({
         uid: 'live-diagnostic',
         operation: 'live-nemotron-check',
         preferNemotron: true,
         systemPrompt: 'Respond with JSON {"status":"ok","engine":"nemotron"}.',
         userPrompt: 'Return health JSON.',
         schema: z.object({ status: z.string(), engine: z.string() }),
-        maxOutputTokens: 120,
+        maxOutputTokens: 400,
       });
+      if (res.metrics.provider !== 'nvidia-nemotron' || res.metrics.fallbackUsed) {
+        throw new Error(`Expected nvidia-nemotron without fallback, got ${res.metrics.provider}`);
+      }
       console.log('NVIDIA Nemotron live response verified:', res.data, 'metrics:', res.metrics);
     } catch (err) {
       hasFailure = true;

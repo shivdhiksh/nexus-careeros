@@ -29,7 +29,7 @@ services:
       - key: FIREBASE_PROJECT_ID
         value: nexus-careeros
       - key: CLIENT_ORIGIN
-        value: https://nexus-career-os.onrender.com
+        value: https://nexus-careeros.onrender.com
       - key: VITE_FIREBASE_API_KEY
         sync: false
       - key: VITE_FIREBASE_AUTH_DOMAIN

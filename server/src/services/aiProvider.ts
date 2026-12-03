@@ -1,8 +1,11 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { GoogleGenAI } from '@google/genai';
 import type { ZodType } from 'zod';
 import type { AIMetrics, GroundingSource } from '@nexus/shared';
 import type { AppEnv } from '../config/env.js';
-import { AppHttpError } from '../middleware/errorHandler.js';
+import { AppHttpError, redactSensitiveText } from '../middleware/errorHandler.js';
 
 export interface StructuredAIRequest<T> {
   uid: string;
@@ -34,11 +37,83 @@ export interface GroundedAIResponse<T> {
   metrics: AIMetrics;
 }
 
+export interface QuotaState {
+  dayKey: string;
+  dayCount: number;
+  minuteTimestamps: number[];
+}
+
+export interface QuotaStore {
+  load(): QuotaState | null;
+  save(state: QuotaState): void;
+}
+
+export class TempFileQuotaStore implements QuotaStore {
+  private readonly filePath: string;
+
+  constructor(filePath = path.join(os.tmpdir(), 'nexus-gemini-quota.json')) {
+    this.filePath = filePath;
+  }
+
+  public load(): QuotaState | null {
+    try {
+      if (!fs.existsSync(this.filePath)) return null;
+      const parsed = JSON.parse(fs.readFileSync(this.filePath, 'utf8')) as Partial<QuotaState>;
+      if (
+        typeof parsed.dayKey === 'string' &&
+        typeof parsed.dayCount === 'number' &&
+        Array.isArray(parsed.minuteTimestamps)
+      ) {
+        return {
+          dayKey: parsed.dayKey,
+          dayCount: parsed.dayCount,
+          minuteTimestamps: parsed.minuteTimestamps.filter((t): t is number => typeof t === 'number'),
+        };
+      }
+      return null;
+    } catch {
+      return null;
+    }
+  }
+
+  public save(state: QuotaState): void {
+    try {
+      const tmpPath = `${this.filePath}.tmp`;
+      fs.writeFileSync(tmpPath, JSON.stringify(state), 'utf8');
+      fs.renameSync(tmpPath, this.filePath);
+    } catch {
+      // Best-effort persistence on single container; never fail inference on tmpfs error
+    }
+  }
+}
+
 export interface AIProvider {
   isGeminiConfigured(): boolean;
   isNemotronConfigured(): boolean;
+  getLastVerifiedInfo?(): { provider: string; at: string } | null;
   generateStructured<T>(req: StructuredAIRequest<T>): Promise<StructuredAIResponse<T>>;
   generateWithSearchGrounding<T>(req: GroundedSearchRequest<T>): Promise<GroundedAIResponse<T>>;
+}
+
+export async function raceWithAbort<T>(
+  promise: Promise<T>,
+  controller: AbortController,
+  timeoutMs: number,
+  label: string,
+): Promise<T> {
+  let timer: NodeJS.Timeout | undefined;
+  const timeoutPromise = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => {
+      controller.abort();
+      reject(new Error(`${label} timed out after ${String(timeoutMs)}ms.`));
+    }, timeoutMs);
+  });
+
+  try {
+    return await Promise.race([promise, timeoutPromise]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
 }
 
 export function extractJsonFromText(raw: string): unknown {
@@ -63,66 +138,109 @@ export function extractJsonFromText(raw: string): unknown {
   }
 }
 
-async function withTimeout<T>(promise: Promise<T>, timeoutMs: number, label: string): Promise<T> {
-  let timer: NodeJS.Timeout | undefined;
-  const timeout = new Promise<never>((_resolve, reject) => {
-    timer = setTimeout(() => {
-      reject(new Error(`${label} timed out after ${String(timeoutMs)}ms`));
-    }, timeoutMs);
-  });
-  try {
-    return await Promise.race([promise, timeout]);
-  } finally {
-    if (timer) clearTimeout(timer);
-  }
+function isPermanentProviderError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err);
+  return (
+    msg.includes('PERMISSION_DENIED') ||
+    msg.includes('UNAUTHENTICATED') ||
+    msg.includes('API_KEY_INVALID') ||
+    msg.includes('RESOURCE_EXHAUSTED') ||
+    msg.includes('HTTP 400') ||
+    msg.includes('HTTP 401') ||
+    msg.includes('HTTP 403') ||
+    msg.includes('HTTP 404') ||
+    msg.includes('429') ||
+    msg.includes('404') ||
+    msg.includes('403') ||
+    msg.includes('401')
+  );
 }
+
+function classifyProviderFailure(providerName: 'Gemini' | 'NVIDIA Nemotron', err: unknown): AppHttpError {
+  if (err instanceof AppHttpError) return err;
+  const msg = err instanceof Error ? err.message : '';
+  const lower = msg.toLowerCase();
+
+  if (lower.includes('aborted') || lower.includes('timed out')) {
+    return new AppHttpError(
+      504,
+      'AI_TIMEOUT',
+      `${providerName} request timed out after exceeding its bounded time budget. Please retry.`,
+    );
+  }
+  if (msg.includes('free tier is not available')) {
+    return new AppHttpError(
+      502,
+      'GEMINI_BILLING_REQUIRED',
+      'Gemini API billing/paid tier is required for that project key.',
+    );
+  }
+  if (msg.includes('429') || msg.includes('RESOURCE_EXHAUSTED')) {
+    return new AppHttpError(
+      429,
+      'AI_QUOTA_EXCEEDED',
+      `${providerName} rate or daily quota limit reached.`,
+    );
+  }
+  if (
+    msg.includes('PERMISSION_DENIED') ||
+    msg.includes('UNAUTHENTICATED') ||
+    msg.includes('API_KEY_INVALID') ||
+    msg.includes('401') ||
+    msg.includes('403') ||
+    msg.includes('404')
+  ) {
+    return new AppHttpError(
+      502,
+      'AI_PROVIDER_UNAVAILABLE',
+      `${providerName} rejected the configured model or credentials.`,
+    );
+  }
+  if (lower.includes('schema validation') || lower.includes('valid json')) {
+    return new AppHttpError(
+      502,
+      'AI_PROVIDER_ERROR',
+      `${providerName} returned an unexpected response format.`,
+    );
+  }
+  return new AppHttpError(
+    502,
+    'AI_PROVIDER_ERROR',
+    `${providerName} is temporarily unavailable. Please try again shortly.`,
+  );
+}
+
+const MAX_CONCURRENT_AI = 6;
 
 export class HybridAIProvider implements AIProvider {
   private readonly env: AppEnv;
   private readonly geminiClient: GoogleGenAI | null;
   private readonly timeoutMs: number;
-  private readonly geminiTimestamps: number[] = [];
-  private geminiDayCounter: { dayKey: string; count: number } = {
-    dayKey: new Date().toISOString().slice(0, 10),
-    count: 0,
-  };
+  private readonly quotaStore: QuotaStore | null;
+  private quotaState: QuotaState;
+  private activeInFlight = 0;
+  private lastVerified: { provider: string; at: string } | null = null;
 
-  constructor(env: AppEnv, timeoutMs = 28_000) {
+  constructor(env: AppEnv, timeoutMs = 28_000, quotaStore?: QuotaStore | null) {
     this.env = env;
     this.timeoutMs = timeoutMs;
     this.geminiClient = env.GEMINI_API_KEY
       ? new GoogleGenAI({ apiKey: env.GEMINI_API_KEY })
       : null;
-  }
 
-  private reserveGeminiQuota(): { allowed: true } | { allowed: false; reason: string } {
-    const now = Date.now();
-    const today = new Date(now).toISOString().slice(0, 10);
-    if (this.geminiDayCounter.dayKey !== today) {
-      this.geminiDayCounter = { dayKey: today, count: 0 };
-    }
+    this.quotaStore =
+      quotaStore !== undefined
+        ? quotaStore
+        : env.NODE_ENV === 'test'
+          ? null
+          : new TempFileQuotaStore();
 
-    while (this.geminiTimestamps.length > 0 && now - (this.geminiTimestamps[0] ?? 0) >= 60_000) {
-      this.geminiTimestamps.shift();
-    }
-
-    if (this.geminiDayCounter.count >= this.env.GEMINI_RPD_LIMIT) {
-      return {
-        allowed: false,
-        reason: `Daily Gemini free-tier quota (${String(this.env.GEMINI_RPD_LIMIT)}/day) reached.`,
-      };
-    }
-
-    if (this.geminiTimestamps.length >= this.env.GEMINI_RPM_LIMIT) {
-      return {
-        allowed: false,
-        reason: `Per-minute Gemini free-tier quota (${String(this.env.GEMINI_RPM_LIMIT)}/min) reached.`,
-      };
-    }
-
-    this.geminiTimestamps.push(now);
-    this.geminiDayCounter.count += 1;
-    return { allowed: true };
+    const loaded = this.quotaStore?.load();
+    const today = new Date().toISOString().slice(0, 10);
+    this.quotaState =
+      loaded && loaded.dayKey === today
+        ? loaded
+        : { dayKey: today, dayCount: 0, minuteTimestamps: [] };
   }
 
   public isGeminiConfigured(): boolean {
@@ -133,15 +251,141 @@ export class HybridAIProvider implements AIProvider {
     return Boolean(this.env.NVIDIA_API_KEY);
   }
 
+  public getLastVerifiedInfo(): { provider: string; at: string } | null {
+    return this.lastVerified;
+  }
+
+  private reserveGeminiQuota(): { allowed: true } | { allowed: false; reason: string } {
+    const now = Date.now();
+    const today = new Date(now).toISOString().slice(0, 10);
+    if (this.quotaState.dayKey !== today) {
+      this.quotaState = { dayKey: today, dayCount: 0, minuteTimestamps: [] };
+    }
+
+    this.quotaState.minuteTimestamps = this.quotaState.minuteTimestamps.filter(
+      (ts) => now - ts < 60_000,
+    );
+
+    if (this.quotaState.dayCount >= this.env.GEMINI_RPD_LIMIT) {
+      return {
+        allowed: false,
+        reason: `Daily Gemini free-tier quota (${String(this.env.GEMINI_RPD_LIMIT)}/day) reached.`,
+      };
+    }
+
+    if (this.quotaState.minuteTimestamps.length >= this.env.GEMINI_RPM_LIMIT) {
+      return {
+        allowed: false,
+        reason: `Per-minute Gemini free-tier quota (${String(this.env.GEMINI_RPM_LIMIT)}/min) reached.`,
+      };
+    }
+
+    this.quotaState.minuteTimestamps.push(now);
+    this.quotaState.dayCount += 1;
+    this.quotaStore?.save(this.quotaState);
+    return { allowed: true };
+  }
+
+  private remainingBudgetMs(deadlineAt: number): number {
+    const remaining = deadlineAt - Date.now();
+    if (remaining <= 250) {
+      throw new AppHttpError(
+        504,
+        'AI_TIMEOUT',
+        'AI request exceeded end-to-end processing deadline.',
+      );
+    }
+    return remaining;
+  }
+
+  private acquireSlot(): () => void {
+    if (this.activeInFlight >= MAX_CONCURRENT_AI) {
+      throw new AppHttpError(
+        503,
+        'AI_CONCURRENCY_LIMIT',
+        'AI engine is currently handling peak load. Please retry in a few seconds.',
+      );
+    }
+    this.activeInFlight += 1;
+    let released = false;
+    return () => {
+      if (!released) {
+        released = true;
+        this.activeInFlight = Math.max(0, this.activeInFlight - 1);
+      }
+    };
+  }
+
   public async generateStructured<T>(
     req: StructuredAIRequest<T>,
   ): Promise<StructuredAIResponse<T>> {
+    const release = this.acquireSlot();
     const startedAt = Date.now();
+    const deadlineAt = startedAt + Math.max(this.timeoutMs + 2000, 30_000);
 
-    if (req.preferNemotron) {
-      if (this.isNemotronConfigured()) {
-        try {
-          const data = await this.callNemotronWithRetry(req);
+    try {
+      if (req.preferNemotron) {
+        if (this.isNemotronConfigured()) {
+          try {
+            const data = await this.callNemotronWithRetry(req, deadlineAt);
+            this.lastVerified = { provider: 'nvidia-nemotron', at: new Date().toISOString() };
+            return {
+              data,
+              metrics: {
+                provider: 'nvidia-nemotron',
+                model: this.env.NVIDIA_MODEL,
+                latencyMs: Date.now() - startedAt,
+                cacheHit: false,
+                fallbackUsed: false,
+              },
+            };
+          } catch (err) {
+            console.warn(
+              `[AI-FALLBACK] op=${req.operation} Nemotron->Gemini reason=${redactSensitiveText(err instanceof Error ? err.message : 'failed')}`,
+            );
+            const quota = this.reserveGeminiQuota();
+            if (!quota.allowed) {
+              throw new AppHttpError(429, 'GEMINI_QUOTA_REACHED', quota.reason);
+            }
+            const data = await this.callGeminiWithRetry(req, deadlineAt);
+            this.lastVerified = { provider: 'gemini', at: new Date().toISOString() };
+            return {
+              data,
+              metrics: {
+                provider: 'gemini',
+                model: this.env.GEMINI_MODEL,
+                latencyMs: Date.now() - startedAt,
+                cacheHit: false,
+                fallbackUsed: true,
+                fallbackReason: 'Nemotron fallback: secondary verification unavailable; completed via Gemini.',
+              },
+            };
+          }
+        }
+
+        const quota = this.reserveGeminiQuota();
+        if (!quota.allowed) {
+          throw new AppHttpError(429, 'GEMINI_QUOTA_REACHED', quota.reason);
+        }
+        const data = await this.callGeminiWithRetry(req, deadlineAt);
+        this.lastVerified = { provider: 'gemini', at: new Date().toISOString() };
+        return {
+          data,
+          metrics: {
+            provider: 'gemini',
+            model: this.env.GEMINI_MODEL,
+            latencyMs: Date.now() - startedAt,
+            cacheHit: false,
+            fallbackUsed: true,
+            fallbackReason: 'NVIDIA_API_KEY not configured; gracefully verified via Gemini.',
+          },
+        };
+      }
+
+      if (!this.isGeminiConfigured()) {
+        if (this.isNemotronConfigured()) {
+          const data = await this.callNemotronWithRetry(req, deadlineAt);
+          this.lastVerified = { provider: 'nvidia-nemotron', at: new Date().toISOString() };
           return {
             data,
             metrics: {
@@ -149,103 +393,74 @@ export class HybridAIProvider implements AIProvider {
               model: this.env.NVIDIA_MODEL,
               latencyMs: Date.now() - startedAt,
               cacheHit: false,
-              fallbackUsed: false,
-            },
-          };
-        } catch (err) {
-          const reason = err instanceof Error ? err.message : 'Nemotron request failed';
-          const data = await this.callGeminiWithRetry(req);
-          return {
-            data,
-            metrics: {
-              provider: 'gemini',
-              model: this.env.GEMINI_MODEL,
-              latencyMs: Date.now() - startedAt,
-              cacheHit: false,
               fallbackUsed: true,
-              fallbackReason: `Nemotron fallback: ${reason.slice(0, 140)}`,
+              fallbackReason: 'GEMINI_API_KEY not configured; served via NVIDIA Nemotron.',
             },
           };
         }
+        throw new AppHttpError(
+          503,
+          'GEMINI_UNCONFIGURED',
+          'GEMINI_API_KEY is not configured on the server.',
+        );
       }
 
-      const data = await this.callGeminiWithRetry(req);
-      return {
-        data,
-        metrics: {
-          provider: 'gemini',
-          model: this.env.GEMINI_MODEL,
-          latencyMs: Date.now() - startedAt,
-          cacheHit: false,
-          fallbackUsed: true,
-          fallbackReason: 'NVIDIA_API_KEY not configured; gracefully verified via Gemini.',
-        },
-      };
-    }
+      const quota = this.reserveGeminiQuota();
+      if (!quota.allowed) {
+        if (this.isNemotronConfigured()) {
+          const data = await this.callNemotronWithRetry(req, deadlineAt);
+          this.lastVerified = { provider: 'nvidia-nemotron', at: new Date().toISOString() };
+          return {
+            data,
+            metrics: {
+              provider: 'nvidia-nemotron',
+              model: this.env.NVIDIA_MODEL,
+              latencyMs: Date.now() - startedAt,
+              cacheHit: false,
+              fallbackUsed: true,
+              fallbackReason: `${quota.reason} Routed to NVIDIA Nemotron.`,
+            },
+          };
+        }
+        throw new AppHttpError(429, 'GEMINI_QUOTA_REACHED', quota.reason);
+      }
 
-    if (!this.isGeminiConfigured() && this.isNemotronConfigured()) {
-      const data = await this.callNemotronWithRetry(req);
-      return {
-        data,
-        metrics: {
-          provider: 'nvidia-nemotron',
-          model: this.env.NVIDIA_MODEL,
-          latencyMs: Date.now() - startedAt,
-          cacheHit: false,
-          fallbackUsed: true,
-          fallbackReason: 'GEMINI_API_KEY not configured; served via NVIDIA Nemotron.',
-        },
-      };
-    }
-
-    const quota = this.reserveGeminiQuota();
-    if (!quota.allowed) {
-      if (this.isNemotronConfigured()) {
-        const data = await this.callNemotronWithRetry(req);
+      try {
+        const data = await this.callGeminiWithRetry(req, deadlineAt);
+        this.lastVerified = { provider: 'gemini', at: new Date().toISOString() };
         return {
           data,
           metrics: {
-            provider: 'nvidia-nemotron',
-            model: this.env.NVIDIA_MODEL,
+            provider: 'gemini',
+            model: this.env.GEMINI_MODEL,
             latencyMs: Date.now() - startedAt,
             cacheHit: false,
-            fallbackUsed: true,
-            fallbackReason: `${quota.reason} Routed to NVIDIA Nemotron.`,
+            fallbackUsed: false,
           },
         };
+      } catch (err) {
+        if (this.isNemotronConfigured()) {
+          console.warn(
+            `[AI-FALLBACK] op=${req.operation} Gemini->Nemotron reason=${redactSensitiveText(err instanceof Error ? err.message : 'failed')}`,
+          );
+          const data = await this.callNemotronWithRetry(req, deadlineAt);
+          this.lastVerified = { provider: 'nvidia-nemotron', at: new Date().toISOString() };
+          return {
+            data,
+            metrics: {
+              provider: 'nvidia-nemotron',
+              model: this.env.NVIDIA_MODEL,
+              latencyMs: Date.now() - startedAt,
+              cacheHit: false,
+              fallbackUsed: true,
+              fallbackReason: 'Primary AI unavailable; seamlessly served via NVIDIA Nemotron.',
+            },
+          };
+        }
+        throw err;
       }
-      throw new AppHttpError(429, 'GEMINI_QUOTA_REACHED', quota.reason);
-    }
-
-    try {
-      const data = await this.callGeminiWithRetry(req);
-      return {
-        data,
-        metrics: {
-          provider: 'gemini',
-          model: this.env.GEMINI_MODEL,
-          latencyMs: Date.now() - startedAt,
-          cacheHit: false,
-          fallbackUsed: false,
-        },
-      };
-    } catch (err) {
-      if (this.isNemotronConfigured()) {
-        const reason = err instanceof Error ? err.message : 'Gemini unavailable';
-        const data = await this.callNemotronWithRetry(req);
-        return {
-          data,
-          metrics: {
-            provider: 'nvidia-nemotron',
-            model: this.env.NVIDIA_MODEL,
-            latencyMs: Date.now() - startedAt,
-            cacheHit: false,
-            fallbackUsed: true,
-            fallbackReason: `Gemini fallback: ${reason.slice(0, 140)}`,
-          },
-        };
-      }
-      throw err;
+    } finally {
+      release();
     }
   }
 
@@ -260,9 +475,17 @@ export class HybridAIProvider implements AIProvider {
       );
     }
 
+    const quota = this.reserveGeminiQuota();
+    if (!quota.allowed) {
+      throw new AppHttpError(429, 'GEMINI_QUOTA_REACHED', quota.reason);
+    }
+
+    const release = this.acquireSlot();
     const startedAt = Date.now();
+    const controller = new AbortController();
+
     try {
-      const response = await withTimeout(
+      const response = await raceWithAbort(
         this.geminiClient.models.generateContent({
           model: this.env.GEMINI_MODEL,
           contents: req.userPrompt,
@@ -271,10 +494,12 @@ export class HybridAIProvider implements AIProvider {
             tools: [{ googleSearch: {} }],
             temperature: 0.2,
             maxOutputTokens: 1600,
+            abortSignal: controller.signal,
           },
         }),
+        controller,
         this.timeoutMs,
-        'Gemini Search Grounding',
+        'Gemini grounded search',
       );
 
       const rawText = response.text ?? '';
@@ -300,6 +525,7 @@ export class HybridAIProvider implements AIProvider {
         }
       }
 
+      this.lastVerified = { provider: 'gemini', at: new Date().toISOString() };
       return {
         data: validated,
         sources: sources.slice(0, 8),
@@ -314,28 +540,38 @@ export class HybridAIProvider implements AIProvider {
         },
       };
     } catch (err) {
-      if (err instanceof AppHttpError) throw err;
-      throw new AppHttpError(
-        502,
-        'AI_GROUNDING_FAILED',
-        err instanceof Error ? err.message : 'Live search grounding request failed.',
-      );
+      throw classifyProviderFailure('Gemini', err);
+    } finally {
+      release();
     }
   }
 
-  private async callGeminiWithRetry<T>(req: StructuredAIRequest<T>): Promise<T> {
+  private async callGeminiWithRetry<T>(
+    req: StructuredAIRequest<T>,
+    deadlineAt: number = Date.now() + this.timeoutMs,
+  ): Promise<T> {
     if (!this.geminiClient) {
       throw new AppHttpError(
         503,
         'GEMINI_UNCONFIGURED',
-        'GEMINI_API_KEY is not configured on the server. Add GEMINI_API_KEY to .env to enable AI generation.',
+        'GEMINI_API_KEY is not configured on the server.',
       );
     }
 
     let lastError: unknown;
     for (let attempt = 0; attempt < 2; attempt++) {
+      if (attempt > 0) {
+        const retryQuota = this.reserveGeminiQuota();
+        if (!retryQuota.allowed) {
+          throw new AppHttpError(429, 'GEMINI_QUOTA_REACHED', retryQuota.reason);
+        }
+      }
+
+      const attemptMs = Math.min(this.timeoutMs, this.remainingBudgetMs(deadlineAt));
+      const controller = new AbortController();
+
       try {
-        const response = await withTimeout(
+        const response = await raceWithAbort(
           this.geminiClient.models.generateContent({
             model: this.env.GEMINI_MODEL,
             contents: req.userPrompt,
@@ -344,10 +580,12 @@ export class HybridAIProvider implements AIProvider {
               responseMimeType: 'application/json',
               temperature: req.temperature ?? 0.25,
               maxOutputTokens: req.maxOutputTokens ?? 3200,
+              abortSignal: controller.signal,
             },
           }),
-          this.timeoutMs,
-          `Gemini(${req.operation})`,
+          controller,
+          attemptMs,
+          'Gemini structured generation',
         );
 
         const rawText = response.text;
@@ -358,88 +596,70 @@ export class HybridAIProvider implements AIProvider {
         const json = extractJsonFromText(rawText);
         const result = req.schema.safeParse(json);
         if (!result.success) {
-          throw new Error(
-            `Gemini response failed schema validation: ${result.error.issues
-              .map((i) => `${i.path.join('.')}: ${i.message}`)
-              .slice(0, 4)
-              .join('; ')}`,
-          );
+          throw new Error('Gemini response failed schema validation.');
         }
         return result.data;
       } catch (err) {
         lastError = err;
-        const msg = err instanceof Error ? err.message : '';
-        // Do not waste retries on non-transient auth/billing/quota/model errors
-        if (
-          msg.includes('PERMISSION_DENIED') ||
-          msg.includes('UNAUTHENTICATED') ||
-          msg.includes('API_KEY_INVALID') ||
-          msg.includes('RESOURCE_EXHAUSTED') ||
-          msg.includes('429') ||
-          msg.includes('404') ||
-          msg.includes('403')
-        ) {
-          throw new AppHttpError(
-            502,
-            'AI_PROVIDER_ERROR',
-            msg.includes('free tier is not available')
-              ? 'Gemini API billing/paid tier must be enabled for this project at https://aistudio.google.com/billing.'
-              : msg.slice(0, 200) || 'Gemini API request rejected.',
-          );
+        if (isPermanentProviderError(err) || controller.signal.aborted) {
+          break;
         }
       }
     }
 
-    throw new AppHttpError(
-      502,
-      'AI_PROVIDER_ERROR',
-      lastError instanceof Error ? lastError.message : 'Gemini request failed after retry.',
-    );
+    throw classifyProviderFailure('Gemini', lastError);
   }
 
-  private async callNemotronWithRetry<T>(req: StructuredAIRequest<T>): Promise<T> {
+  private async callNemotronWithRetry<T>(
+    req: StructuredAIRequest<T>,
+    deadlineAt: number = Date.now() + this.timeoutMs,
+  ): Promise<T> {
     const endpoint = `${this.env.NVIDIA_BASE_URL.replace(/\/$/, '')}/chat/completions`;
     let lastError: unknown;
 
     for (let attempt = 0; attempt < 2; attempt++) {
+      const attemptMs = Math.min(this.timeoutMs, this.remainingBudgetMs(deadlineAt));
       const controller = new AbortController();
-      const timer = setTimeout(() => {
-        controller.abort();
-      }, this.timeoutMs);
 
       try {
-        const res = await fetch(endpoint, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${this.env.NVIDIA_API_KEY}`,
-          },
-          signal: controller.signal,
-          body: JSON.stringify({
-            model: this.env.NVIDIA_MODEL,
-            temperature: req.temperature ?? 0.2,
-            max_tokens: req.maxOutputTokens ?? 2600,
-            messages: [
-              {
-                role: 'system',
-                content: `${req.systemPrompt}\nRespond ONLY with valid JSON matching the requested schema.`,
-              },
-              {
-                role: 'user',
-                content: req.userPrompt,
-              },
-            ],
+        const res = await raceWithAbort(
+          fetch(endpoint, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${this.env.NVIDIA_API_KEY}`,
+            },
+            signal: controller.signal,
+            body: JSON.stringify({
+              model: this.env.NVIDIA_MODEL,
+              temperature: req.temperature ?? 0.2,
+              max_tokens: req.maxOutputTokens ?? 2600,
+              messages: [
+                {
+                  role: 'system',
+                  content: `${req.systemPrompt}\nRespond ONLY with valid JSON matching the requested schema.`,
+                },
+                {
+                  role: 'user',
+                  content: req.userPrompt,
+                },
+              ],
+            }),
           }),
-        });
+          controller,
+          attemptMs,
+          'NVIDIA Nemotron',
+        );
 
         if (!res.ok) {
           throw new Error(`NVIDIA NIM returned HTTP ${String(res.status)}`);
         }
 
         const payload = (await res.json()) as {
-          choices?: Array<{ message?: { content?: string } }>;
+          choices?: Array<{ message?: { content?: string | null; reasoning_content?: string | null } }>;
         };
-        const content = payload.choices?.[0]?.message?.content;
+        const msgObj = payload.choices?.[0]?.message;
+        const content = msgObj?.content?.trim() || msgObj?.reasoning_content?.trim();
         if (!content) {
           throw new Error('NVIDIA Nemotron returned empty content.');
         }
@@ -452,11 +672,12 @@ export class HybridAIProvider implements AIProvider {
         return parsed.data;
       } catch (err) {
         lastError = err;
-      } finally {
-        clearTimeout(timer);
+        if (isPermanentProviderError(err) || controller.signal.aborted) {
+          break;
+        }
       }
     }
 
-    throw lastError instanceof Error ? lastError : new Error('NVIDIA Nemotron verification failed.');
+    throw classifyProviderFailure('NVIDIA Nemotron', lastError);
   }
 }
