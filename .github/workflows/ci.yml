@@ -22,6 +22,9 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Build @nexus/shared declarations
+        run: npm run build --workspace=shared
+
       - name: Lint
         run: npm run lint
 

@@ -74,7 +74,7 @@ The **Career Digital Twin** lets students simulate major life and academic chang
 
 - **Lint (`npm run lint`):** Passed (`eslint .` strict TypeScript + `jsx-a11y`, 0 errors, 0 warnings).
 - **Typecheck (`npm run typecheck`):** Passed across `@nexus/shared`, `@nexus/server`, and `@nexus/client`.
-- **Unit & Integration Tests (`npm test` -> `vitest run`):** **9/9 files, 38/38 tests passed** (readiness math, topological graph normalization, concurrent merge & `undefined` sanitization, PII scrubbing, per-UID quota/cache/rate-limit enforcement, malformed JSON 502 handling, provider fallback, all 8-block routes, and static `firestore.rules` assertions).
+- **Unit & Integration Tests (`npm test` -> `vitest run`):** **9/9 files, 41/41 tests passed** (readiness math, topological graph normalization, concurrent merge & `undefined` sanitization, PII scrubbing, per-UID quota/cache/rate-limit enforcement, NVIDIA response-body timeout, concurrency-before-quota ordering, 0/1-node recalculation, malformed JSON 502 handling, provider fallback, all 8-block routes, and static `firestore.rules` assertions).
 - **End-to-End & Accessibility (`npm run test:e2e` -> Playwright + `@axe-core/playwright`):** **2/2 specs passed** against isolated `e2eTestServer.ts` (full 8-block student journey, WCAG 2.2 AA zero-violation scans, and `390x844` mobile overflow check).
 - **Lighthouse Audit (Production Build on `http://localhost:8080`):**
   - **Accessibility:** `100`

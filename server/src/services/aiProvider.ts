@@ -321,13 +321,27 @@ export class HybridAIProvider implements AIProvider {
   ): Promise<StructuredAIResponse<T>> {
     const release = this.acquireSlot();
     const startedAt = Date.now();
-    const deadlineAt = startedAt + Math.max(this.timeoutMs + 2000, 30_000);
+    const hasSecondaryFallback = req.preferNemotron
+      ? this.isGeminiConfigured()
+      : this.isNemotronConfigured();
+    const deadlineAt =
+      startedAt +
+      (hasSecondaryFallback
+        ? Math.max(this.timeoutMs * 2 + 2000, 40_000)
+        : Math.max(this.timeoutMs + 2000, 30_000));
+    const primaryAttemptCapMs = hasSecondaryFallback
+      ? Math.min(this.timeoutMs, 18_000)
+      : this.timeoutMs;
 
     try {
       if (req.preferNemotron) {
         if (this.isNemotronConfigured()) {
           try {
-            const data = await this.callNemotronWithRetry(req, deadlineAt);
+            const data = await this.callNemotronWithRetry(
+              req,
+              deadlineAt,
+              primaryAttemptCapMs,
+            );
             this.lastVerified = { provider: 'nvidia-nemotron', at: new Date().toISOString() };
             return {
               data,
@@ -426,7 +440,7 @@ export class HybridAIProvider implements AIProvider {
       }
 
       try {
-        const data = await this.callGeminiWithRetry(req, deadlineAt);
+        const data = await this.callGeminiWithRetry(req, deadlineAt, primaryAttemptCapMs);
         this.lastVerified = { provider: 'gemini', at: new Date().toISOString() };
         return {
           data,
@@ -475,16 +489,16 @@ export class HybridAIProvider implements AIProvider {
       );
     }
 
-    const quota = this.reserveGeminiQuota();
-    if (!quota.allowed) {
-      throw new AppHttpError(429, 'GEMINI_QUOTA_REACHED', quota.reason);
-    }
-
     const release = this.acquireSlot();
     const startedAt = Date.now();
     const controller = new AbortController();
 
     try {
+      const quota = this.reserveGeminiQuota();
+      if (!quota.allowed) {
+        throw new AppHttpError(429, 'GEMINI_QUOTA_REACHED', quota.reason);
+      }
+
       const response = await raceWithAbort(
         this.geminiClient.models.generateContent({
           model: this.env.GEMINI_MODEL,
@@ -549,6 +563,7 @@ export class HybridAIProvider implements AIProvider {
   private async callGeminiWithRetry<T>(
     req: StructuredAIRequest<T>,
     deadlineAt: number = Date.now() + this.timeoutMs,
+    maxAttemptMs: number = this.timeoutMs,
   ): Promise<T> {
     if (!this.geminiClient) {
       throw new AppHttpError(
@@ -567,7 +582,7 @@ export class HybridAIProvider implements AIProvider {
         }
       }
 
-      const attemptMs = Math.min(this.timeoutMs, this.remainingBudgetMs(deadlineAt));
+      const attemptMs = Math.min(maxAttemptMs, this.remainingBudgetMs(deadlineAt));
       const controller = new AbortController();
 
       try {
@@ -613,51 +628,68 @@ export class HybridAIProvider implements AIProvider {
   private async callNemotronWithRetry<T>(
     req: StructuredAIRequest<T>,
     deadlineAt: number = Date.now() + this.timeoutMs,
+    maxAttemptMs: number = this.timeoutMs,
   ): Promise<T> {
     const endpoint = `${this.env.NVIDIA_BASE_URL.replace(/\/$/, '')}/chat/completions`;
     let lastError: unknown;
 
     for (let attempt = 0; attempt < 2; attempt++) {
-      const attemptMs = Math.min(this.timeoutMs, this.remainingBudgetMs(deadlineAt));
+      const attemptMs = Math.min(maxAttemptMs, this.remainingBudgetMs(deadlineAt));
       const controller = new AbortController();
 
       try {
-        const res = await raceWithAbort(
-          fetch(endpoint, {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              Authorization: `Bearer ${this.env.NVIDIA_API_KEY}`,
-            },
-            signal: controller.signal,
-            body: JSON.stringify({
-              model: this.env.NVIDIA_MODEL,
-              temperature: req.temperature ?? 0.2,
-              max_tokens: req.maxOutputTokens ?? 2600,
-              messages: [
-                {
-                  role: 'system',
-                  content: `${req.systemPrompt}\nRespond ONLY with valid JSON matching the requested schema.`,
-                },
-                {
-                  role: 'user',
-                  content: req.userPrompt,
-                },
-              ],
-            }),
-          }),
+        const payload = await raceWithAbort(
+          (async () => {
+            const res = await fetch(endpoint, {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                Authorization: `Bearer ${this.env.NVIDIA_API_KEY}`,
+              },
+              signal: controller.signal,
+              body: JSON.stringify({
+                model: this.env.NVIDIA_MODEL,
+                temperature: req.temperature ?? 0.2,
+                max_tokens: req.maxOutputTokens ?? 2600,
+                messages: [
+                  {
+                    role: 'system',
+                    content: `${req.systemPrompt}\nRespond ONLY with valid JSON matching the requested schema.`,
+                  },
+                  {
+                    role: 'user',
+                    content: req.userPrompt,
+                  },
+                ],
+              }),
+            });
+
+            if (!res.ok) {
+              throw new Error(`NVIDIA NIM returned HTTP ${String(res.status)}`);
+            }
+
+            if (typeof res.text === 'function') {
+              const rawBody = await res.text();
+              if (rawBody.length > 512_000) {
+                throw new Error('NVIDIA Nemotron response exceeded payload size limit.');
+              }
+              return JSON.parse(rawBody) as {
+                choices?: Array<{
+                  message?: { content?: string | null; reasoning_content?: string | null };
+                }>;
+              };
+            }
+
+            return (await res.json()) as {
+              choices?: Array<{
+                message?: { content?: string | null; reasoning_content?: string | null };
+              }>;
+            };
+          })(),
           controller,
           attemptMs,
           'NVIDIA Nemotron',
         );
-
-        if (!res.ok) {
-          throw new Error(`NVIDIA NIM returned HTTP ${String(res.status)}`);
-        }
-
-        const payload = (await res.json()) as {
-          choices?: Array<{ message?: { content?: string | null; reasoning_content?: string | null } }>;
-        };
         const msgObj = payload.choices?.[0]?.message;
         const content = msgObj?.content?.trim() || msgObj?.reasoning_content?.trim();
         if (!content) {

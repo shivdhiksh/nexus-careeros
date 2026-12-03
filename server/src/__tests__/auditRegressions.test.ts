@@ -235,4 +235,235 @@ describe('Audit Bug Report Regressions (B-01, H-01..H-03, M-07, M-08, L-01)', ()
     expect(intel.status).toBe(200);
     expect(capturedSearchPrompt).toContain('2028');
   });
+
+  it('NEW-01: aborts NVIDIA response whose headers arrive quickly but body hangs', async () => {
+    const env = { ...loadEnv(), GEMINI_API_KEY: '', NVIDIA_API_KEY: 'nvapi-Secret654321' };
+    const provider = new HybridAIProvider(env, 60, null);
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(
+      () =>
+        Promise.resolve({
+          ok: true,
+          status: 200,
+          text: () => new Promise<string>(() => undefined),
+        } as unknown as Response),
+    );
+
+    await expect(
+      provider.generateStructured({
+        uid: 'u1',
+        operation: 'agent-advise',
+        preferNemotron: true,
+        systemPrompt: 'sys',
+        userPrompt: 'usr',
+        schema: z.object({ ok: z.boolean() }),
+      }),
+    ).rejects.toThrow(/timed out/);
+
+    // Subsequent request should still be accepted (slot was released)
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({ choices: [{ message: { content: '{"ok":true}' } }] }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      ),
+    );
+    const recovered = await provider.generateStructured({
+      uid: 'u1',
+      operation: 'agent-advise',
+      preferNemotron: true,
+      systemPrompt: 'sys',
+      userPrompt: 'usr',
+      schema: z.object({ ok: z.boolean() }),
+    });
+    expect(recovered.data.ok).toBe(true);
+    vi.restoreAllMocks();
+  });
+
+  it('NEW-02: grounded requests rejected by concurrency guard do not consume Gemini quota', async () => {
+    const tmpFile = path.join(os.tmpdir(), `nexus-new02-${String(Date.now())}.json`);
+    const store = new TempFileQuotaStore(tmpFile);
+    const env = {
+      ...loadEnv(),
+      GEMINI_API_KEY: 'AIzaTestKey123456',
+      NVIDIA_API_KEY: '',
+      GEMINI_RPD_LIMIT: 20,
+      GEMINI_RPM_LIMIT: 10,
+    };
+    const provider = new HybridAIProvider(env, 500, store);
+    let releaseHold!: () => void;
+    const hold = new Promise<void>((r) => {
+      releaseHold = r;
+    });
+
+    const client = (provider as unknown as {
+      geminiClient: { models: { generateContent: () => Promise<unknown> } };
+    }).geminiClient;
+    vi.spyOn(client.models, 'generateContent').mockImplementation(async () => {
+      await hold;
+      return { text: '{"ok":true}' };
+    });
+
+    // Saturate all 6 concurrency slots
+    const pending = Array.from({ length: 6 }, () =>
+      provider.generateStructured({
+        uid: 'u1',
+        operation: 'slot',
+        systemPrompt: 'sys',
+        userPrompt: 'usr',
+        schema: z.object({ ok: z.boolean() }),
+      }),
+    );
+
+    const dayCountBefore = store.load()?.dayCount ?? 0;
+
+    await expect(
+      provider.generateWithSearchGrounding({
+        uid: 'u1',
+        systemPrompt: 'sys',
+        userPrompt: 'usr',
+        schema: z.object({ ok: z.boolean() }),
+      }),
+    ).rejects.toMatchObject({ status: 503, code: 'AI_CONCURRENCY_LIMIT' });
+
+    expect(store.load()?.dayCount ?? 0).toBe(dayCountBefore);
+
+    releaseHold();
+    await Promise.all(pending);
+    fs.rmSync(tmpFile, { force: true });
+    vi.restoreAllMocks();
+  });
+
+  it('NEW-05: supports recalculation with 0 or 1 unfinished nodes cleanly', async () => {
+    vi.useRealTimers();
+    let aiCalls = 0;
+    const stub: AIProvider = {
+      isGeminiConfigured: () => true,
+      isNemotronConfigured: () => false,
+      async generateStructured(req) {
+        aiCalls += 1;
+        return {
+          data: req.schema.parse({
+            unfinishedNodes: [
+              {
+                id: 'n-last',
+                title: 'Final Capstone',
+                description: 'Ship and deploy Capstone service.',
+                horizon: '30_day',
+                weekNumber: 2,
+                category: 'project',
+                skillsTargeted: ['Docker'],
+                estimatedHours: 6,
+                dependencies: ['n-done'],
+                status: 'available',
+                dailyMissionSteps: [{ id: 's2', label: 'Deploy build', done: false }],
+              },
+            ],
+            explanation: 'Updated schedule for single remaining node.',
+          }),
+          metrics: {
+            provider: 'gemini',
+            model: 'gemini-3.5-flash-lite',
+            latencyMs: 25,
+            cacheHit: false,
+            fallbackUsed: false,
+          },
+        };
+      },
+      async generateWithSearchGrounding() {
+        throw new Error('Not needed');
+      },
+    };
+
+    const { app } = createApp({
+      env: { ...loadEnv(), NODE_ENV: 'test' },
+      aiProvider: stub,
+      verifyToken: async () => ({ uid: 'u1', isAnonymous: true }),
+    });
+
+    const baseRoadmap = {
+      id: 'rm-final',
+      targetCareer: 'Backend Engineer',
+      horizonDays: 30,
+      weeklyHoursBudget: 12,
+      adaptationHistory: [],
+      updatedAt: '2026-12-03T10:00:00.000Z',
+    };
+
+    // Case 1: 0 unfinished nodes (deterministic completion path, 0 AI calls)
+    const zeroRes = await request(app)
+      .post('/api/roadmap/recalculate')
+      .set('Authorization', 'Bearer tok')
+      .send({
+        profile: SAMPLE_PROFILE,
+        existingRoadmap: {
+          ...baseRoadmap,
+          nodes: [
+            {
+              id: 'n-done',
+              title: 'Done Node',
+              description: 'Already finished milestone.',
+              horizon: '30_day',
+              weekNumber: 1,
+              category: 'fundamentals',
+              skillsTargeted: ['SQL'],
+              estimatedHours: 4,
+              dependencies: [],
+              status: 'completed',
+              completedAt: '2026-12-03T09:00:00.000Z',
+              dailyMissionSteps: [{ id: 's1', label: 'Done', done: true }],
+            },
+          ],
+        },
+        trigger: 'availability_change',
+        changeReason: 'Adjust hours cleanly',
+      });
+    expect(zeroRes.status).toBe(200);
+    expect(aiCalls).toBe(0);
+    expect(zeroRes.body.roadmap.nodes).toHaveLength(1);
+
+    // Case 2: 1 unfinished node
+    const oneRes = await request(app)
+      .post('/api/roadmap/recalculate')
+      .set('Authorization', 'Bearer tok')
+      .send({
+        profile: SAMPLE_PROFILE,
+        existingRoadmap: {
+          ...baseRoadmap,
+          nodes: [
+            {
+              id: 'n-done',
+              title: 'Done Node',
+              description: 'Already finished milestone.',
+              horizon: '30_day',
+              weekNumber: 1,
+              category: 'fundamentals',
+              skillsTargeted: ['SQL'],
+              estimatedHours: 4,
+              dependencies: [],
+              status: 'completed',
+              completedAt: '2026-12-03T09:00:00.000Z',
+              dailyMissionSteps: [{ id: 's1', label: 'Done', done: true }],
+            },
+            {
+              id: 'n-last',
+              title: 'Final Capstone',
+              description: 'Ship and deploy Capstone service.',
+              horizon: '30_day',
+              weekNumber: 2,
+              category: 'project',
+              skillsTargeted: ['Docker'],
+              estimatedHours: 8,
+              dependencies: ['n-done'],
+              status: 'available',
+              dailyMissionSteps: [{ id: 's2', label: 'Deploy build', done: false }],
+            },
+          ],
+        },
+        trigger: 'availability_change',
+        changeReason: 'Adjust final project hours',
+      });
+    expect(oneRes.status).toBe(200);
+    expect(aiCalls).toBe(1);
+    expect(oneRes.body.roadmap.nodes).toHaveLength(2);
+  });
 });

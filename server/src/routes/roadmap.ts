@@ -22,7 +22,7 @@ const AIRoadmapGenerationSchema = z.object({
 });
 
 const AIRecalculationSchema = z.object({
-  unfinishedNodes: z.array(RoadmapNodeSchema).min(2).max(20),
+  unfinishedNodes: z.array(RoadmapNodeSchema).min(0).max(20),
   explanation: z.string().min(10).max(700),
   verificationNotes: z.string().max(600).optional(),
 });
@@ -150,6 +150,33 @@ export function createRoadmapRouter(params: {
             hours: n.estimatedHours,
             deps: n.dependencies.map((d) => sanitizeUntrustedText(d, 60)),
           }));
+
+        if (unfinishedSummaries.length === 0) {
+          const reconciled = reconcileAdaptiveRoadmap({
+            existingRoadmap,
+            proposedUnfinishedNodes: [],
+            newWeeklyHours: profile.weeklyHoursAvailable,
+            newTargetCareer: profile.targetCareer,
+            ...(profile.targetCompletionDate
+              ? { newTargetCompletionDate: profile.targetCompletionDate }
+              : {}),
+            trigger,
+            explanation:
+              'All existing milestones are already completed and preserved cleanly under your updated schedule.',
+          });
+          res.json({
+            roadmap: reconciled.roadmap,
+            adaptationRecord: reconciled.record,
+            metrics: {
+              provider: 'gemini',
+              model: 'deterministic-reconciler',
+              latencyMs: 1,
+              cacheHit: false,
+              fallbackUsed: false,
+            },
+          });
+          return;
+        }
 
         const aiResult = await params.aiProvider.generateStructured({
           uid,

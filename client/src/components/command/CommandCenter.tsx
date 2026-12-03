@@ -179,7 +179,7 @@ export function CommandCenter({
               ['Skill Coverage (45%)', readiness.components.skillCoverage],
               ['Milestone Progress (30%)', readiness.components.milestoneProgress],
               ['Project Execution (15%)', readiness.components.projectExecution],
-              ['Weekly Consistency (10%)', readiness.components.weeklyConsistency],
+              ['Mission & Capacity Proxy (10%)', readiness.components.weeklyConsistency],
             ] as const
           ).map(([label, comp]) => (
             <div

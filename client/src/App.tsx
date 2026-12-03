@@ -53,6 +53,7 @@ import {
 import { initializeAnonymousSession, type SessionIdentity } from './lib/firebase';
 import {
   loadUserWorkspace,
+  mergeConcurrentRoadmaps,
   saveActiveRoadmap,
   saveAgentAdvice,
   saveGitHubAnalysis,
@@ -371,12 +372,20 @@ export function App() {
     setErrorBanner(null);
     setStatusNotice(null);
     try {
+      const existing = roadmapRef.current;
       const res = await generateAdaptiveRoadmap(
-        { profile: toProfileInput(profile), horizonDays },
+        {
+          profile: toProfileInput(profile),
+          horizonDays,
+          ...(existing ? { forceRefresh: true } : {}),
+        },
         session.getIdToken,
       );
       setLastMetrics(res.metrics);
-      await persistRoadmap(res.roadmap);
+      const nextRoadmap = existing
+        ? mergeConcurrentRoadmaps(res.roadmap, existing)
+        : res.roadmap;
+      await persistRoadmap(nextRoadmap, existing?.updatedAt);
       setStatusNotice(`Generated ${String(horizonDays)}-day adaptive skill tree.`);
       setActiveTab('roadmap');
     } catch (err) {
