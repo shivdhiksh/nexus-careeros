@@ -67,7 +67,8 @@ export function LiveTrendsSection({
             Live Career Intelligence (Google Search Grounding)
           </h2>
           <p className="text-xs text-[#A6B0C0]">
-            Retrieves current ecosystem trends and official references via Gemini Search Grounding.
+            Retrieves current ecosystem trends and external web references (verify independently)
+            via Gemini Search Grounding.
           </p>
         </div>
         <button

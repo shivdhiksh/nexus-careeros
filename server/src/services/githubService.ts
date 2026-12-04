@@ -38,6 +38,12 @@ function isRateLimitedResponse(res: Response): boolean {
 }
 
 function resolveRetryWindow(userRes: Response, reposRes: Response): string {
+  const retryAfterRaw = userRes.headers.get('retry-after') ?? reposRes.headers.get('retry-after');
+  const retryAfterSecs = Number(retryAfterRaw ?? 0);
+  if (Number.isFinite(retryAfterSecs) && retryAfterSecs > 0) {
+    const waitMins = Math.max(1, Math.ceil(retryAfterSecs / 60));
+    return `in ~${String(waitMins)} min`;
+  }
   const headerVal =
     userRes.headers.get('x-ratelimit-reset') ?? reposRes.headers.get('x-ratelimit-reset');
   const resetEpoch = Number(headerVal ?? 0);
@@ -59,7 +65,7 @@ function throwIfGitHubError(
       `GitHub user "${username}" was not found.`,
     );
   }
-  const sharedAnonymousLimit = userRes.status === 403 && reposRes.status === 403 && !hasToken;
+  const sharedAnonymousLimit = (userRes.status === 403 || reposRes.status === 403) && !hasToken;
   if (isRateLimitedResponse(userRes) || isRateLimitedResponse(reposRes) || sharedAnonymousLimit) {
     const retryWindow = resolveRetryWindow(userRes, reposRes);
     throw new AppHttpError(

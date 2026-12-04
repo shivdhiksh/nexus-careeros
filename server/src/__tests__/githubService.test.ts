@@ -101,4 +101,131 @@ describe('GitHub Public Portfolio Service & Rate Limit Recovery', () => {
     expect(analysis.topLanguages[0]).toEqual({ language: 'TypeScript', count: 1 });
     expect(analysis.roadmapConnections.some((c) => c.includes('Redis'))).toBe(true);
   });
+
+  it('handles single-endpoint anonymous 403 rate limits with Retry-After seconds', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            login: 'octocat',
+            html_url: 'https://github.com/octocat',
+            public_repos: 1,
+          }),
+          {
+            status: 200,
+          },
+        ),
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ message: 'Secondary rate limit' }), {
+          status: 403,
+          headers: { 'retry-after': '120' },
+        }),
+      );
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(
+      analyzePublicGitHubProfile({
+        username: 'octocat',
+        targetCareer: 'Backend Engineer',
+        missingSkills: ['Docker'],
+      }),
+    ).rejects.toMatchObject({
+      statusCode: 429,
+      code: 'GITHUB_RATE_LIMITED',
+      message: expect.stringContaining('in ~2 min'),
+    });
+  });
+
+  it('flags low documentation scores and empty non-fork repo sets cleanly', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            login: 'newbie',
+            html_url: 'https://github.com/newbie',
+            public_repos: 1,
+          }),
+          {
+            status: 200,
+          },
+        ),
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify([
+            {
+              name: 'undocumented-lab',
+              html_url: 'https://github.com/newbie/undocumented-lab',
+              description: null,
+              language: null,
+              stargazers_count: 0,
+              updated_at: '2026-12-01T00:00:00.000Z',
+              fork: false,
+            },
+          ]),
+          { status: 200 },
+        ),
+      );
+    vi.stubGlobal('fetch', fetchMock);
+
+    const lowDoc = await analyzePublicGitHubProfile({
+      username: 'newbie',
+      targetCareer: 'Backend Engineer',
+      missingSkills: ['Kubernetes'],
+    });
+    expect(lowDoc.documentationScore).toBe(0);
+    expect(lowDoc.portfolioGaps.some((g) => g.includes('clear descriptions'))).toBe(true);
+    expect(lowDoc.portfolioGaps.some((g) => g.includes('Kubernetes'))).toBe(true);
+
+    const emptyFetch = vi
+      .fn()
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            login: 'forkonly',
+            html_url: 'https://github.com/forkonly',
+            public_repos: 0,
+          }),
+          {
+            status: 200,
+          },
+        ),
+      )
+      .mockResolvedValueOnce(new Response(JSON.stringify([]), { status: 200 }));
+    vi.stubGlobal('fetch', emptyFetch);
+
+    const empty = await analyzePublicGitHubProfile({
+      username: 'forkonly',
+      targetCareer: 'Backend Engineer',
+      missingSkills: [],
+    });
+    expect(empty.observedRepos).toHaveLength(0);
+    expect(empty.portfolioGaps.some((g) => g.includes('No non-fork public repositories'))).toBe(
+      true,
+    );
+  });
+
+  it('maps generic network errors to 502 GITHUB_FETCH_FAILED', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => {
+        throw new Error('ECONNRESET upstream');
+      }),
+    );
+
+    await expect(
+      analyzePublicGitHubProfile({
+        username: 'octocat',
+        targetCareer: 'Backend Engineer',
+        missingSkills: [],
+      }),
+    ).rejects.toMatchObject({
+      statusCode: 502,
+      code: 'GITHUB_FETCH_FAILED',
+      message: 'ECONNRESET upstream',
+    });
+  });
 });
