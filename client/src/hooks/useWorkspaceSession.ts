@@ -87,6 +87,10 @@ export function useWorkspaceSession() {
       setErrorBanner(
         `Cloud sync could not safely read (${blocked.join(', ')}). Destructive writes to those sections are paused to protect existing cloud progress.`,
       );
+    } else if (result.conflictSlices && result.conflictSlices.length > 0) {
+      setStatusNotice(
+        `Newer cloud update reconciled with your pending local progress for (${result.conflictSlices.join(', ')}). Click Retry Cloud Sync to push the merged state.`,
+      );
     } else if (result.pendingSyncSlices.length > 0) {
       setStatusNotice(
         `Local changes preserved for (${result.pendingSyncSlices.join(', ')}). Click Retry Cloud Sync when back online.`,

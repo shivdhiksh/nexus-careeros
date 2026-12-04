@@ -105,6 +105,7 @@ const mockState = vi.hoisted(() => ({
   sessionMode: 'firebase',
   failedSlices: [] as string[],
   pendingSyncSlices: [] as string[],
+  conflictSlices: [] as string[],
   throwOnGenerateRoadmap: false,
   throwCloudPendingOnProfileSave: false,
   remoteProfile: null as StudentProfile | null,
@@ -149,13 +150,22 @@ vi.mock('../lib/storage', async () => {
       failedSlices: [...mockState.failedSlices],
       corruptedSlices: [],
       pendingSyncSlices: [...mockState.pendingSyncSlices],
+      conflictSlices: [...mockState.conflictSlices],
     })),
-    saveStudentProfile: vi.fn(async () => {
+    saveStudentProfile: vi.fn(async (_uid: string, _mode: string, prof: StudentProfile) => {
       if (mockState.throwCloudPendingOnProfileSave) {
         throw new actual.CloudSyncPendingError('profile', 'Simulated offline save');
       }
+      mockState.remoteProfile = prof;
+      mockState.pendingSyncSlices = mockState.pendingSyncSlices.filter((s) => s !== 'profile');
+      mockState.conflictSlices = mockState.conflictSlices.filter((s) => s !== 'profile');
     }),
-    saveActiveRoadmap: vi.fn(async (_uid: string, _mode: string, rm: AdaptiveRoadmap) => rm),
+    saveActiveRoadmap: vi.fn(async (_uid: string, _mode: string, rm: AdaptiveRoadmap) => {
+      mockState.remoteRoadmap = rm;
+      mockState.pendingSyncSlices = mockState.pendingSyncSlices.filter((s) => s !== 'roadmap');
+      mockState.conflictSlices = mockState.conflictSlices.filter((s) => s !== 'roadmap');
+      return rm;
+    }),
     saveProjects: vi.fn(async () => undefined),
     saveAgentAdvice: vi.fn(async () => undefined),
     saveGitHubAnalysis: vi.fn(async () => undefined),
@@ -555,11 +565,43 @@ describe('App, Hooks & End-to-End Handler Flows', () => {
 
     mockState.failedSlices = [];
     mockState.pendingSyncSlices = [];
+    mockState.conflictSlices = [];
     await act(async () => {
       await result.current.handlers.handleRetryCloudSync();
     });
     expect(result.current.ws.blockedSlices).toEqual([]);
     expect(result.current.ws.statusNotice).toMatch(/synchronized cleanly/i);
+
+    // SYNC-01: Retry sync still pushes local pending edits even when remote updatedAt is newer
+    mockState.pendingSyncSlices = ['profile', 'roadmap'];
+    mockState.conflictSlices = ['profile', 'roadmap'];
+    mockState.remoteProfile = {
+      ...BASE_PROFILE,
+      fullName: 'Remote Newer Name',
+      currentSkills: [{ name: 'Kubernetes', level: 'beginner' }],
+      updatedAt: '2099-01-01T00:00:00.000Z',
+    };
+    mockState.remoteRoadmap = {
+      ...BASE_ROADMAP,
+      weeklyHoursBudget: 20,
+      updatedAt: '2099-01-01T00:00:00.000Z',
+    };
+    await act(async () => {
+      await result.current.ws.hydrateWorkspace({
+        uid: 'uid-flow-1',
+        isAnonymous: true,
+        mode: 'firebase',
+        getIdToken: async () => 'tok-flow',
+      });
+    });
+    expect(result.current.ws.statusNotice).toMatch(/reconciled/i);
+    await act(async () => {
+      await result.current.handlers.handleRetryCloudSync();
+    });
+    expect(result.current.ws.statusNotice).toMatch(/synchronized cleanly/i);
+    const syncedNames = result.current.ws.profile?.currentSkills.map((s) => s.name) ?? [];
+    expect(syncedNames).toContain('SQL');
+    expect(syncedNames).toContain('Kubernetes');
 
     // 1. Profile save + offline CloudSyncPendingError fallback + AI analysis + apply recommendation
     mockState.throwCloudPendingOnProfileSave = true;

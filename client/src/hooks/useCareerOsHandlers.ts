@@ -43,6 +43,7 @@ import {
 import {
   CloudSyncPendingError,
   clearProfileDraft,
+  mergeConcurrentProfiles,
   mergeConcurrentRoadmaps,
   readLocalSlice,
   saveActiveRoadmap,
@@ -812,12 +813,14 @@ export function useCareerOsHandlers(
     )
       return;
     const localProfile = readLocalSlice(session.uid, 'profile', StudentProfileSchema);
+    if (!localProfile) return;
     const remoteProfile = remoteResult.state.profile;
-    const canPush =
-      localProfile && (!remoteProfile || localProfile.updatedAt >= remoteProfile.updatedAt);
-    if (!canPush) return;
-    await saveStudentProfile(session.uid, session.mode, localProfile);
-    setProfile(localProfile);
+    const payload =
+      remoteProfile && remoteProfile.updatedAt > localProfile.updatedAt
+        ? mergeConcurrentProfiles(localProfile, remoteProfile)
+        : localProfile;
+    await saveStudentProfile(session.uid, session.mode, payload);
+    setProfile(payload);
   }
 
   async function syncPendingRoadmapIfReady(
@@ -831,14 +834,17 @@ export function useCareerOsHandlers(
     )
       return;
     const localRoadmap = readLocalSlice(session.uid, 'roadmap', AdaptiveRoadmapSchema);
+    if (!localRoadmap) return;
     const remoteRoadmap = remoteResult.state.roadmap;
-    const canPush =
-      localRoadmap && (!remoteRoadmap || localRoadmap.updatedAt >= remoteRoadmap.updatedAt);
-    if (!canPush) return;
+    const payloadBase =
+      remoteRoadmap && remoteRoadmap.updatedAt > localRoadmap.updatedAt
+        ? mergeConcurrentRoadmaps(remoteRoadmap, localRoadmap)
+        : localRoadmap;
+    const payload: AdaptiveRoadmap = { ...payloadBase, updatedAt: new Date().toISOString() };
     const merged = await saveActiveRoadmap(
       session.uid,
       session.mode,
-      localRoadmap,
+      payload,
       remoteRoadmap ? remoteRoadmap.updatedAt : undefined,
     );
     setRoadmap(merged);

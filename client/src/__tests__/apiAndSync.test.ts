@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AdaptiveRoadmap, StudentProfile } from '@nexus/shared';
 
@@ -313,5 +314,70 @@ describe('API Client & Firestore Sync Integration', () => {
     expect(loaded.state.roadmap?.nodes[0]?.status).toBe('completed');
     expect(loaded.state.githubAnalysis?.username).toBe('octocat');
     expect(loaded.state.agentAdvice?.id).toBe('adv-1');
+  });
+
+  it('SYNC-01: preserves offline pending profile & roadmap progress even when remote updatedAt is newer', async () => {
+    window.localStorage.clear();
+    firestoreStore.clear();
+
+    const firstNode = BASE_ROADMAP.nodes[0];
+    if (!firstNode) throw new Error('Expected BASE_ROADMAP to contain at least one node');
+
+    const olderOfflineProfile: StudentProfile = {
+      ...BASE_PROFILE,
+      fullName: 'Meera Offline Draft',
+      currentSkills: [{ name: 'Docker', level: 'intermediate' }],
+      updatedAt: '2026-12-03T10:00:00.000Z',
+    };
+    const newerRemoteProfile: StudentProfile = {
+      ...BASE_PROFILE,
+      fullName: 'Meera Remote',
+      currentSkills: [{ name: 'SQL', level: 'advanced' }],
+      updatedAt: '2026-12-03T14:00:00.000Z',
+    };
+    const olderOfflineRoadmap: AdaptiveRoadmap = {
+      ...BASE_ROADMAP,
+      updatedAt: '2026-12-03T10:00:00.000Z',
+      nodes: [
+        {
+          ...firstNode,
+          status: 'completed',
+          completedAt: '2026-12-03T10:00:00.000Z',
+          dailyMissionSteps: [{ id: 's1', label: 'Create composite index', done: true }],
+        },
+      ],
+    };
+    const newerRemoteRoadmap: AdaptiveRoadmap = {
+      ...BASE_ROADMAP,
+      weeklyHoursBudget: 18,
+      updatedAt: '2026-12-03T14:00:00.000Z',
+      nodes: [
+        {
+          ...firstNode,
+          status: 'in_progress',
+          dailyMissionSteps: [{ id: 's1', label: 'Create composite index', done: false }],
+        },
+      ],
+    };
+
+    window.localStorage.setItem('nexus_v1:u-sync01:profile', JSON.stringify(olderOfflineProfile));
+    window.localStorage.setItem('nexus_v1:u-sync01:roadmap', JSON.stringify(olderOfflineRoadmap));
+    window.localStorage.setItem(
+      'nexus_v1:u-sync01:pending_sync',
+      JSON.stringify(['profile', 'roadmap']),
+    );
+    firestoreStore.set('users/u-sync01/profile/current', newerRemoteProfile);
+    firestoreStore.set('users/u-sync01/roadmap/active', newerRemoteRoadmap);
+
+    const loaded = await loadUserWorkspace('u-sync01', 'firebase');
+    expect(loaded.pendingSyncSlices).toEqual(['profile', 'roadmap']);
+    expect(loaded.conflictSlices).toEqual(['profile', 'roadmap']);
+
+    const mergedSkillNames = loaded.state.profile?.currentSkills.map((s) => s.name) ?? [];
+    expect(mergedSkillNames).toContain('Docker');
+    expect(mergedSkillNames).toContain('SQL');
+    expect(loaded.state.roadmap?.weeklyHoursBudget).toBe(18);
+    expect(loaded.state.roadmap?.nodes[0]?.status).toBe('completed');
+    expect(loaded.state.roadmap?.nodes[0]?.dailyMissionSteps[0]?.done).toBe(true);
   });
 });

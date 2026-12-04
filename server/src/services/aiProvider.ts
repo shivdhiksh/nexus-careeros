@@ -52,11 +52,11 @@ export interface AIProvider {
   generateWithSearchGrounding<T>(req: GroundedSearchRequest<T>): Promise<GroundedAIResponse<T>>;
 }
 
-const DEFAULT_TIMEOUT_MS = 28_000;
-const PRIMARY_ATTEMPT_CAP_MS = 15_000;
-const FALLBACK_RESERVE_MIN_MS = 56_000;
-const FALLBACK_ATTEMPT_MIN_MS = 38_000;
-const SINGLE_PROVIDER_MIN_MS = 30_000;
+const DEFAULT_TIMEOUT_MS = 22_000;
+const PRIMARY_ATTEMPT_CAP_MS = 14_000;
+const FALLBACK_RESERVE_MIN_MS = 42_000;
+const FALLBACK_ATTEMPT_MIN_MS = 26_000;
+const SINGLE_PROVIDER_MIN_MS = 26_000;
 const MIN_REMAINING_BUDGET_MS = 250;
 const MAX_CONCURRENT_AI = 6;
 const MAX_NIM_RESPONSE_BYTES = 512_000;
@@ -223,6 +223,10 @@ export class HybridAIProvider implements AIProvider {
     return { allowed: true };
   }
 
+  private getMinRemainingBudgetMs(): number {
+    return this.timeoutMs >= 1_000 ? MIN_REMAINING_BUDGET_MS : 5;
+  }
+
   private reserveGeminiQuotaWithinBudget(
     deadlineAt: number,
   ): { allowed: true } | { allowed: false; reason: string } {
@@ -232,7 +236,7 @@ export class HybridAIProvider implements AIProvider {
 
   private remainingBudgetMs(deadlineAt: number): number {
     const remaining = deadlineAt - Date.now();
-    if (remaining <= MIN_REMAINING_BUDGET_MS) {
+    if (remaining <= this.getMinRemainingBudgetMs()) {
       throw new AppHttpError(
         504,
         'AI_TIMEOUT',
@@ -585,11 +589,12 @@ export class HybridAIProvider implements AIProvider {
       );
     }
 
+    const phaseDeadlineAt = Math.min(deadlineAt, Date.now() + maxAttemptMs);
     let lastError: unknown;
     for (let attempt = 0; attempt < 2; attempt++) {
-      const attemptMs = Math.min(maxAttemptMs, this.remainingBudgetMs(deadlineAt));
+      const attemptMs = this.remainingBudgetMs(phaseDeadlineAt);
       if (attempt > 0) {
-        const retryQuota = this.reserveGeminiQuotaWithinBudget(deadlineAt);
+        const retryQuota = this.reserveGeminiQuotaWithinBudget(phaseDeadlineAt);
         if (!retryQuota.allowed)
           throw new AppHttpError(429, 'GEMINI_QUOTA_REACHED', retryQuota.reason);
       }
@@ -631,10 +636,11 @@ export class HybridAIProvider implements AIProvider {
     maxAttemptMs: number = this.timeoutMs,
   ): Promise<T> {
     const endpoint = `${this.env.NVIDIA_BASE_URL.replace(/\/$/, '')}/chat/completions`;
+    const phaseDeadlineAt = Math.min(deadlineAt, Date.now() + maxAttemptMs);
     let lastError: unknown;
 
     for (let attempt = 0; attempt < 2; attempt++) {
-      const attemptMs = Math.min(maxAttemptMs, this.remainingBudgetMs(deadlineAt));
+      const attemptMs = this.remainingBudgetMs(phaseDeadlineAt);
       const controller = new AbortController();
       try {
         return await this.executeSingleNemotronAttempt(endpoint, req, attemptMs, controller);

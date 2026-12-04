@@ -98,6 +98,7 @@ export interface WorkspaceLoadResult {
   failedSlices: WorkspaceSlice[];
   corruptedSlices: WorkspaceSlice[];
   pendingSyncSlices: WorkspaceSlice[];
+  conflictSlices?: WorkspaceSlice[];
 }
 
 /**
@@ -329,14 +330,71 @@ function readLocalWorkspaceState(uid: string): CareerWorkspaceState {
   };
 }
 
-function shouldPreferPendingLocal(
-  pendingSyncSlices: WorkspaceSlice[],
-  slice: WorkspaceSlice,
-  localUpdatedAt: string | undefined,
-  remoteUpdatedAt: string | undefined,
-): boolean {
-  if (!localUpdatedAt || !pendingSyncSlices.includes(slice)) return false;
-  return !remoteUpdatedAt || localUpdatedAt >= remoteUpdatedAt;
+const SKILL_LEVEL_RANK = { beginner: 1, intermediate: 2, advanced: 3 } as const;
+
+function mergeUniqueStrings(primary: string[], secondary: string[], maxLen: number): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const item of [...primary, ...secondary]) {
+    const clean = item.trim();
+    const key = clean.toLowerCase();
+    if (clean && !seen.has(key)) {
+      seen.add(key);
+      out.push(clean);
+    }
+    if (out.length >= maxLen) break;
+  }
+  return out;
+}
+
+function mergeSkillLists(
+  primary: StudentProfile['currentSkills'],
+  secondary: StudentProfile['currentSkills'],
+): StudentProfile['currentSkills'] {
+  const byKey = new Map<string, StudentProfile['currentSkills'][number]>();
+  for (const skill of [...secondary, ...primary]) {
+    const key = skill.name.trim().toLowerCase();
+    const prev = byKey.get(key);
+    if (!prev || SKILL_LEVEL_RANK[skill.level] >= SKILL_LEVEL_RANK[prev.level]) {
+      byKey.set(key, skill);
+    }
+  }
+  return [...byKey.values()].slice(0, 30);
+}
+
+/**
+ * Merges a pending offline profile with a newer remote profile without silently dropping
+ * local edits, unioning confirmed skills (highest proficiency), interests, and constraints.
+ */
+export function mergeConcurrentProfiles(
+  localProfile: StudentProfile,
+  remoteProfile: StudentProfile,
+): StudentProfile {
+  const recommendations =
+    localProfile.careerRecommendations.length >= remoteProfile.careerRecommendations.length
+      ? localProfile.careerRecommendations
+      : remoteProfile.careerRecommendations;
+  const requiredSkills =
+    localProfile.requiredSkillsForTarget.length >= remoteProfile.requiredSkillsForTarget.length
+      ? localProfile.requiredSkillsForTarget
+      : remoteProfile.requiredSkillsForTarget;
+  const aptitude = localProfile.aptitudeProfile ?? remoteProfile.aptitudeProfile;
+  return stripUndefinedDeep({
+    ...remoteProfile,
+    ...localProfile,
+    currentSkills: mergeSkillLists(localProfile.currentSkills, remoteProfile.currentSkills),
+    interests: mergeUniqueStrings(localProfile.interests, remoteProfile.interests, 15),
+    constraints: mergeUniqueStrings(localProfile.constraints, remoteProfile.constraints, 12),
+    secondaryGoals: mergeUniqueStrings(
+      localProfile.secondaryGoals,
+      remoteProfile.secondaryGoals,
+      10,
+    ),
+    careerRecommendations: recommendations,
+    requiredSkillsForTarget: requiredSkills,
+    ...(aptitude ? { aptitudeProfile: aptitude } : {}),
+    updatedAt: new Date().toISOString(),
+  });
 }
 
 function attachLocalAptitude(uid: string, profile: StudentProfile): StudentProfile {
@@ -349,37 +407,46 @@ function resolveSyncedProfile(
   uid: string,
   rawProfile: StudentProfile | null,
   pendingSyncSlices: WorkspaceSlice[],
-): { profile: StudentProfile | null; pendingSyncSlices: WorkspaceSlice[] } {
+): { profile: StudentProfile | null; pendingSyncSlices: WorkspaceSlice[]; hasConflict: boolean } {
   const localProfile = readLocalSlice(uid, 'profile', StudentProfileSchema);
-  const remoteNewer = rawProfile && localProfile && rawProfile.updatedAt > localProfile.updatedAt;
-  const nextPending = remoteNewer
-    ? pendingSyncSlices.filter((s) => s !== 'profile')
-    : pendingSyncSlices;
-  if (remoteNewer) clearPendingSyncSlice(uid, 'profile');
+  const isPending = pendingSyncSlices.includes('profile') && Boolean(localProfile);
+  if (!isPending || !localProfile) {
+    const picked = rawProfile ?? null;
+    return {
+      profile: picked ? attachLocalAptitude(uid, picked) : null,
+      pendingSyncSlices,
+      hasConflict: false,
+    };
+  }
 
-  const preferLocal = shouldPreferPendingLocal(
-    nextPending,
-    'profile',
-    localProfile?.updatedAt,
-    rawProfile?.updatedAt,
-  );
-  const chosen = preferLocal ? localProfile : rawProfile;
-  if (!chosen) return { profile: null, pendingSyncSlices: nextPending };
-  return { profile: attachLocalAptitude(uid, chosen), pendingSyncSlices: nextPending };
+  const remoteNewer = Boolean(rawProfile && rawProfile.updatedAt > localProfile.updatedAt);
+  const resolved =
+    remoteNewer && rawProfile ? mergeConcurrentProfiles(localProfile, rawProfile) : localProfile;
+  return {
+    profile: attachLocalAptitude(uid, resolved),
+    pendingSyncSlices,
+    hasConflict: remoteNewer,
+  };
 }
 
 function resolveSyncedRoadmap(
   uid: string,
   remoteRoadmap: AdaptiveRoadmap | null,
   pendingSyncSlices: WorkspaceSlice[],
-): AdaptiveRoadmap | null {
+): { roadmap: AdaptiveRoadmap | null; hasConflict: boolean } {
   const localRoadmap = readLocalSlice(uid, 'roadmap', AdaptiveRoadmapSchema);
-  const useLocal =
-    pendingSyncSlices.includes('roadmap') &&
-    localRoadmap &&
-    (!remoteRoadmap || localRoadmap.updatedAt >= remoteRoadmap.updatedAt);
-  if (!useLocal) return remoteRoadmap;
-  return remoteRoadmap ? mergeConcurrentRoadmaps(localRoadmap, remoteRoadmap) : localRoadmap;
+  const isPending = pendingSyncSlices.includes('roadmap') && Boolean(localRoadmap);
+  if (!isPending || !localRoadmap) {
+    return { roadmap: remoteRoadmap, hasConflict: false };
+  }
+  if (!remoteRoadmap) {
+    return { roadmap: localRoadmap, hasConflict: false };
+  }
+  const remoteNewer = remoteRoadmap.updatedAt > localRoadmap.updatedAt;
+  const merged = remoteNewer
+    ? mergeConcurrentRoadmaps(remoteRoadmap, localRoadmap)
+    : mergeConcurrentRoadmaps(localRoadmap, remoteRoadmap);
+  return { roadmap: merged, hasConflict: remoteNewer };
 }
 
 function parseExtendedSettledState(
@@ -484,18 +551,26 @@ export async function loadUserWorkspace(
     StudentProfileSchema,
     corruptedSlices,
   );
-  const { profile, pendingSyncSlices } = resolveSyncedProfile(
-    uid,
-    rawProfile,
-    readPendingSyncSlices(uid),
-  );
+  const {
+    profile,
+    pendingSyncSlices,
+    hasConflict: profileConflict,
+  } = resolveSyncedProfile(uid, rawProfile, readPendingSyncSlices(uid));
   const remoteRoadmap = parseSettledDoc(
     coreSettled[1],
     'roadmap',
     AdaptiveRoadmapSchema,
     corruptedSlices,
   );
-  const roadmap = resolveSyncedRoadmap(uid, remoteRoadmap, pendingSyncSlices);
+  const { roadmap, hasConflict: roadmapConflict } = resolveSyncedRoadmap(
+    uid,
+    remoteRoadmap,
+    pendingSyncSlices,
+  );
+  const conflictSlices: WorkspaceSlice[] = [
+    ...(profileConflict ? (['profile'] as const) : []),
+    ...(roadmapConflict ? (['roadmap'] as const) : []),
+  ];
   const projectsDoc = parseSettledDoc(
     coreSettled[2],
     'projects',
@@ -528,6 +603,7 @@ export async function loadUserWorkspace(
     failedSlices,
     corruptedSlices,
     pendingSyncSlices,
+    ...(conflictSlices.length > 0 ? { conflictSlices } : {}),
   };
 }
 

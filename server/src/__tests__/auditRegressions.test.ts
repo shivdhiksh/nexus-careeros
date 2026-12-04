@@ -614,4 +614,48 @@ describe('Audit Bug Report Regressions (B-01, H-01..H-03, M-07, M-08, L-01)', ()
     expect(res.metrics.fallbackUsed).toBe(true);
     vi.restoreAllMocks();
   });
+
+  it('caps combined retry duration per provider phase before falling back cleanly (504 prevention)', async () => {
+    const env = {
+      ...loadEnv(),
+      GEMINI_API_KEY: 'AIzaTestKey123456',
+      NVIDIA_API_KEY: 'nvapi-Secret654321',
+    };
+    const provider = new HybridAIProvider(env, 250, null);
+    const client = (
+      provider as unknown as {
+        geminiClient: { models: { generateContent: () => Promise<unknown> } };
+      }
+    ).geminiClient;
+
+    // Gemini attempt 1 takes 160ms and returns invalid JSON; total phase cap (250ms) prevents a slow 2nd 250ms attempt
+    let geminiCalls = 0;
+    vi.spyOn(client.models, 'generateContent').mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          geminiCalls += 1;
+          setTimeout(() => resolve({ text: 'invalid-json' }), 160);
+        }),
+    );
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      new Response(JSON.stringify({ choices: [{ message: { content: '{"ok":true}' } }] }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    );
+
+    const t0 = Date.now();
+    const res = await provider.generateStructured({
+      uid: 'u1',
+      operation: 'roadmap-generate',
+      systemPrompt: 'sys',
+      userPrompt: 'usr',
+      schema: z.object({ ok: z.boolean() }),
+    });
+    expect(res.data.ok).toBe(true);
+    expect(res.metrics.provider).toBe('nvidia-nemotron');
+    expect(geminiCalls).toBeLessThanOrEqual(2);
+    expect(Date.now() - t0).toBeLessThan(480);
+    vi.restoreAllMocks();
+  });
 });

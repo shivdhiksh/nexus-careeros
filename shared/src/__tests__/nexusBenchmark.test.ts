@@ -58,13 +58,19 @@ function assertObjectiveInvariants(roadmap: AdaptiveRoadmap, sc: BenchmarkScenar
   const indexMap = new Map(roadmap.nodes.map((n, i) => [n.id, i]));
   const nodeMap = new Map(roadmap.nodes.map((n) => [n.id, n]));
   const maxWeeks = sc.horizonDays === 30 ? 4 : 12;
+  const effectiveWeekly = analyzeStudentConstraints(
+    sc.weeklyHoursAvailable,
+    sc.constraints,
+  ).effectiveWeeklyHours;
+  const weekTotals = new Map<number, number>();
 
   for (const node of roadmap.nodes) {
     expect(node.weekNumber).toBeGreaterThanOrEqual(1);
     expect(node.weekNumber).toBeLessThanOrEqual(maxWeeks);
-    expect(node.estimatedHours).toBeGreaterThanOrEqual(2);
-    expect(node.estimatedHours).toBeLessThanOrEqual(14);
+    expect(node.estimatedHours).toBeGreaterThanOrEqual(1);
+    expect(node.estimatedHours).toBeLessThanOrEqual(Math.min(14, effectiveWeekly));
     expect(node.dailyMissionSteps.length).toBeGreaterThan(0);
+    weekTotals.set(node.weekNumber, (weekTotals.get(node.weekNumber) ?? 0) + node.estimatedHours);
 
     const nodeIdx = indexMap.get(node.id) ?? -1;
     for (const depId of node.dependencies) {
@@ -79,6 +85,13 @@ function assertObjectiveInvariants(roadmap: AdaptiveRoadmap, sc: BenchmarkScenar
     if (node.status === 'locked') {
       expect(allDepsCompleted).toBe(false);
     }
+  }
+
+  for (const [week, hours] of weekTotals.entries()) {
+    expect(
+      hours,
+      `${sc.id}: week ${String(week)} exceeds ${String(effectiveWeekly)}h/wk`,
+    ).toBeLessThanOrEqual(effectiveWeekly);
   }
 }
 
@@ -663,4 +676,149 @@ describe('NEXUS Original Scenario Evaluation Benchmark (36 Dev + 18 Holdout = 54
       }
     },
   );
+
+  it('ENGINE-01: honors 2h/wk budgets without overloading weeks and splits oversized nodes cleanly', () => {
+    const tightProfile = {
+      branch: 'CSE' as const,
+      targetCareer: 'Backend & Distributed Systems Engineer',
+      currentSkills: [],
+      interests: ['Backend'],
+      weeklyHoursAvailable: 2,
+      constraints: ['Endsem exams'],
+    };
+    const starter30 = buildDeterministicStarterRoadmap(tightProfile, 30);
+    const starterWeekLoads = new Map<number, number>();
+    for (const node of starter30.nodes) {
+      expect(node.estimatedHours).toBeLessThanOrEqual(2);
+      starterWeekLoads.set(
+        node.weekNumber,
+        (starterWeekLoads.get(node.weekNumber) ?? 0) + node.estimatedHours,
+      );
+    }
+    for (const total of starterWeekLoads.values()) {
+      expect(total).toBeLessThanOrEqual(2);
+    }
+
+    // Adapting a 10h unfinished node down to 2h/wk splits & schedules within <= 2h/wk
+    const roomy = buildDeterministicStarterRoadmap(
+      { ...tightProfile, weeklyHoursAvailable: 14, constraints: [] },
+      30,
+    );
+    const oversized: AdaptiveRoadmap = {
+      ...roomy,
+      nodes: [
+        {
+          id: 'big-node',
+          title: 'Distributed Consensus Implementation',
+          description: 'Build Raft log replication.',
+          horizon: '30_day',
+          weekNumber: 1,
+          category: 'project',
+          skillsTargeted: ['Distributed Systems'],
+          estimatedHours: 10,
+          dependencies: [],
+          status: 'available',
+          dailyMissionSteps: [{ id: 's1', label: 'Implement election', done: false }],
+        },
+      ],
+    };
+    const adaptedDown = reconcileDeterministicRoadmap({
+      existingRoadmap: oversized,
+      profile: { ...tightProfile, constraints: [] },
+      newWeeklyHours: 2,
+      trigger: 'availability_change',
+    });
+    const adaptedLoads = new Map<number, number>();
+    for (const n of adaptedDown.nodes) {
+      expect(n.estimatedHours).toBeLessThanOrEqual(2);
+      adaptedLoads.set(n.weekNumber, (adaptedLoads.get(n.weekNumber) ?? 0) + n.estimatedHours);
+    }
+    for (const total of adaptedLoads.values()) {
+      expect(total).toBeLessThanOrEqual(2);
+    }
+    expect(adaptedDown.adaptationHistory.at(-1)?.explanation).toContain('Schedule extended');
+  });
+
+  it('ENGINE-02 & ENGINE-03: adds 0 spurious tasks when target/skills need none and clears targetDate cleanly', () => {
+    const masteredProfile = {
+      branch: 'CSE' as const,
+      targetCareer: 'Backend & Distributed Systems Engineer',
+      currentSkills: [
+        { name: 'SQL & Database Design', level: 'advanced' as const },
+        { name: 'REST APIs & Node.js/Java', level: 'advanced' as const },
+        { name: 'Docker & Cloud Deployment', level: 'advanced' as const },
+        { name: 'Data Structures & Algorithms', level: 'advanced' as const },
+        { name: 'System Design & Caching', level: 'advanced' as const },
+      ],
+      requiredSkillsForTarget: [],
+      interests: ['Backend'],
+      weeklyHoursAvailable: 14,
+      constraints: [],
+      targetCompletionDate: '2027-06-01',
+    };
+    const base = buildDeterministicStarterRoadmap(masteredProfile, 90);
+    const allCompleted: AdaptiveRoadmap = {
+      ...base,
+      nodes: base.nodes.map((n) => ({
+        ...n,
+        status: 'completed' as const,
+        completedAt: '2026-12-03T10:00:00.000Z',
+        dailyMissionSteps: n.dailyMissionSteps.map((s) => ({ ...s, done: true })),
+      })),
+    };
+
+    // Unchanged target + hours adjustment adds 0 new tasks and preserves cleared targetCompletionDate
+    const clearedDateProfile = { ...masteredProfile };
+    delete (clearedDateProfile as { targetCompletionDate?: string }).targetCompletionDate;
+    const hoursAdjusted = reconcileDeterministicRoadmap({
+      existingRoadmap: allCompleted,
+      profile: clearedDateProfile,
+      newWeeklyHours: 10,
+      trigger: 'availability_change',
+    });
+    expect(hoursAdjusted.nodes).toHaveLength(allCompleted.nodes.length);
+    expect(hoursAdjusted.adaptationHistory.at(-1)?.addedNodeTitles).toEqual([]);
+    expect('targetCompletionDate' in hoursAdjusted).toBe(false);
+
+    // Career switch when target role skills are all satisfied still adds 0 redundant bridge nodes
+    const careerSwitchedMastered = reconcileDeterministicRoadmap({
+      existingRoadmap: allCompleted,
+      profile: {
+        ...masteredProfile,
+        currentSkills: [
+          ...masteredProfile.currentSkills,
+          { name: 'Network Security & TLS/HTTP', level: 'advanced' as const },
+          { name: 'OWASP AppSec & Threat Modeling', level: 'advanced' as const },
+          { name: 'Linux Systems & IAM Auditing', level: 'advanced' as const },
+          { name: 'Python / Bash Security Automation', level: 'advanced' as const },
+          { name: 'Secure Coding & Cryptography', level: 'advanced' as const },
+        ],
+      },
+      newWeeklyHours: 12,
+      newTargetCareer: 'Cybersecurity & Application Security Engineer',
+      trigger: 'goal_change',
+    });
+    expect(careerSwitchedMastered.adaptationHistory.at(-1)?.addedNodeTitles).toEqual([]);
+  });
+
+  it('ENGINE-04: classifies beginner/partial overlaps as proficiency gaps in fit recommendations', () => {
+    const partialProfile = {
+      branch: 'CSE' as const,
+      currentSkills: [
+        { name: 'SQL', level: 'beginner' as const },
+        { name: 'REST APIs & Authentication', level: 'advanced' as const },
+      ],
+      interests: ['Backend Systems'],
+      targetCareer: 'Backend & Distributed Systems Engineer',
+      weeklyHoursAvailable: 12,
+    };
+    const res = evaluateCareerFitDeterministic(partialProfile);
+    const backendRec = res.careerRecommendations.find(
+      (r) => r.role === 'Backend & Distributed Systems Engineer',
+    );
+    expect(backendRec).toBeDefined();
+    expect(backendRec?.strengthsMatched).toContain('REST APIs & Authentication (advanced)');
+    expect(backendRec?.strengthsMatched.some((s) => /SQL/i.test(s))).toBe(false);
+    expect(backendRec?.missingCoreSkills.some((m) => /SQL & Database Design/i.test(m))).toBe(true);
+  });
 });
